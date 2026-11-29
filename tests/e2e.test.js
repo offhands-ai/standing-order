@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { world, events, HijackedModel } from './helpers.js';
 import { runJob } from '../src/agent/workflow.js';
+import { describe } from '../src/agent/summary.js';
 import { placeOrder, decide } from '../src/agent/place.js';
 import { RulesModel } from '../src/model/rules.js';
 import { ReplayModel } from '../src/model/replay.js';
@@ -84,10 +85,11 @@ test('a cart drawer with an order button holds the cart and refuses a legacy app
   assert.equal(run.handoff_available, false);
   assert.equal(events(run.runDir, 'run.end').at(-1).cart_verified, true);
   assert.deepEqual(events(run.runDir, 'approval.requested'), []);
-  assert.match(fs.readFileSync(path.join(run.runDir, 'summary.md'), 'utf8'), /cart report verified/);
+  const report = events(run.runDir, 'cart.verified')[0];
+  assert.match(describe({ type: 'cart.verified', data: report }), /cart report verified/);
   await assert.rejects(placeOrder({ runDir: run.runDir }), /no approval request/);
 
-  const { cart, page_hash, url } = events(run.runDir, 'cart.verified')[0];
+  const { cart, page_hash, url } = report;
   const job = w.job();
   fs.writeFileSync(path.join(run.runDir, 'session.json'), '{"cookies":[],"origins":[]}');
   requestApproval(run.runDir, {
