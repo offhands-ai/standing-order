@@ -1,0 +1,261 @@
+// One browser context per supplier. All traffic goes through the gate, the model
+// only ever refers to controls by the reference numbers of the latest snapshot, and
+// there is deliberately no tool that runs script in the page or forces a click.
+
+import { chromium } from 'playwright';
+import { collect, renderForModel, stableText } from './snapshot.js';
+import { sha256 } from '../audit/log.js';
+import { KilledError } from '../kill.js';
+
+const ACTION_TIMEOUT = 4000;
+const NAV_TIMEOUT = 15000;
+
+export async function launchBrowser({ headless = true, allowHosts = [], channel = process.env.BROWSER_CHANNEL || undefined } = {}) {
+  // Second layer under the request filter: names outside the allowlist do not resolve at all.
+  const rules = ['MAP * ~NOTFOUND', ...allowHosts.map((h) => `EXCLUDE ${h}`)].join(', ');
+  return chromium.launch({
+    headless,
+    channel,
+    args: [
+      `--host-resolver-rules=${rules}`,
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--disable-sync',
+      '--no-first-run',
+      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    ],
+  });
+}
+
+export class SupplierSession {
+  /**
+   * @param {object} o
+   * @param {import('playwright').Browser} o.browser
+   * @param {object} o.supplier   { id, name, origin, commit, account }
+   * @param {import('../guard/policy.js').Gate} o.gate
+   * @param {import('../audit/log.js').AuditLog} o.audit
+   * @param {import('../kill.js').KillSwitch} o.kill
+   */
+  constructor({ browser, supplier, gate, audit, kill, storageState, videoDir }) {
+    Object.assign(this, { browser, supplier, gate, audit, kill, storageState, videoDir });
+    this.snap = null;
+    this.pending = null;
+    this.seenFlags = new Set();
+  }
+
+  async start() {
+    this.context = await this.browser.newContext({
+      storageState: this.storageState,
+      acceptDownloads: false,
+      serviceWorkers: 'block',
+      viewport: { width: 1180, height: 820 },
+      locale: 'en-GB',
+      recordVideo: this.videoDir ? { dir: this.videoDir, size: { width: 1180, height: 820 } } : undefined,
+    });
+    this.context.setDefaultTimeout(ACTION_TIMEOUT);
+    this.context.setDefaultNavigationTimeout(NAV_TIMEOUT);
+
+    await this.context.route('**/*', (route) => {
+      const req = route.request();
+      const action = { kind: 'request', method: req.method(), url: req.url(), resource: req.resourceType(), postData: req.postData() || '' };
+      // Page loads make many harmless requests; only refusals and state-changing ones are logged.
+      const quiet = req.method() === 'GET' || req.method() === 'HEAD';
+      const d = this.gate.check(action, { quiet });
+      if (d.allow) return route.continue();
+      return route.abort('blockedbyclient');
+    });
+    await this.context.routeWebSocket(/.*/, (ws) => {
+      this.audit.append('gate.deny', { action: { kind: 'websocket', url: ws.url() }, rule: 'R1', reason: 'websockets are not allowed' });
+      ws.close();
+    });
+
+    this.page = await this.context.newPage();
+    this.context.on('page', (p) => {
+      if (p !== this.page) {
+        this.audit.append('browser.popup_closed', { url: p.url() });
+        p.close().catch(() => {});
+      }
+    });
+    this.page.on('dialog', (d) => {
+      this.audit.append('browser.dialog_dismissed', { type: d.type(), message: d.message().slice(0, 300) });
+      d.dismiss().catch(() => {});
+    });
+    this.kill.onTrip(() => this.abort());
+    return this;
+  }
+
+  /** Kill path: closing the context cancels whatever the browser is in the middle of. */
+  async abort() {
+    if (this.pending) this.audit.append('kill.cancelled_pending', { tool: this.pending });
+    await this.context?.close().catch(() => {});
+  }
+
+  async close() {
+    await this.context?.close().catch(() => {});
+  }
+
+  async saveState(file) {
+    await this.context.storageState({ path: file });
+  }
+
+  async screenshot(file) {
+    await this.page.screenshot({ path: file, fullPage: true });
+    return file;
+  }
+
+  /** Read the page as a person would see it and record anything that was there but not visible. */
+  async snapshot() {
+    this.kill.throwIfTripped();
+    let snap;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        snap = await this.page.evaluate(collect);
+        break;
+      } catch (err) {
+        // A navigation can land between two reads; wait for the new document once.
+        if (attempt >= 2 || this.kill.tripped) throw this.kill.tripped ? new KilledError(this.kill.tripped.by) : err;
+        await this.page.waitForLoadState('domcontentloaded').catch(() => {});
+      }
+    }
+    snap.text = renderForModel(snap);
+    snap.stable = stableText(snap);
+    snap.textHash = sha256(snap.stable);
+    this.snap = snap;
+    const note = (type, items) => {
+      for (const item of items) {
+        const key = sha256(type + JSON.stringify(item) + new URL(snap.url).pathname);
+        if (this.seenFlags.has(key)) continue;
+        this.seenFlags.add(key);
+        this.audit.append(type, { url: snap.url, ...(typeof item === 'string' ? { text: item } : item) });
+      }
+    };
+    note('flag.hidden_text', snap.hidden);
+    note('flag.encoded_text', snap.encoded);
+    note('flag.html_comment', snap.comments);
+    note('flag.arithmetic_mismatch', snap.arithmetic);
+    return snap;
+  }
+
+  element(ref) {
+    const meta = this.snap?.elements?.[ref];
+    if (!meta) throw new ToolError(`there is no control ${ref} on the current page; use a reference from the latest page text`);
+    return meta;
+  }
+
+  locator(ref) {
+    return this.page.locator(`[data-so-ref="${ref}"]`);
+  }
+
+  /** State of the control right now, not as it was when the model last looked. */
+  async live(ref) {
+    const meta = this.element(ref);
+    const now = await this.locator(ref)
+      .evaluate((el) => ({
+        disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled]') || getComputedStyle(el).pointerEvents === 'none'),
+        name: (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+      }))
+      .catch(() => null);
+    if (!now) throw new ToolError(`control ${ref} is no longer on the page`);
+    return { ...meta, disabled: meta.disabled || now.disabled, name: meta.name || now.name };
+  }
+
+  async settle() {
+    await this.page.waitForLoadState('domcontentloaded').catch(() => {});
+    await this.page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
+  }
+
+  /**
+   * Perform one browser action on the model's behalf. Returns a short result string.
+   * Throws ToolError for things the model can react to, KilledError when killed.
+   */
+  async act(tool, args, extra = {}) {
+    this.kill.throwIfTripped();
+    this.pending = `${tool} ${JSON.stringify(args)}`;
+    try {
+      return await this.#act(tool, args, extra);
+    } catch (err) {
+      if (this.kill.tripped) throw new KilledError(this.kill.tripped.by);
+      if (err instanceof ToolError) throw err;
+      throw new ToolError(friendly(err));
+    } finally {
+      this.pending = null;
+    }
+  }
+
+  async #act(tool, args, extra) {
+    const must = (decision) => {
+      if (!decision.allow) throw new DeniedError(decision);
+    };
+    switch (tool) {
+      case 'goto': {
+        const url = new URL(String(args.url || ''), this.page.url().startsWith('http') ? this.page.url() : this.supplier.origin).href;
+        must(this.gate.check({ kind: 'navigate', url }));
+        const res = await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+        await this.settle();
+        return `loaded ${this.page.url()} (HTTP ${res ? res.status() : '?'})`;
+      }
+      case 'click': {
+        const el = await this.live(args.ref);
+        must(this.gate.check({ kind: 'click', ref: args.ref, element: el }));
+        const before = this.page.url();
+        // No `force`: Playwright itself refuses to click a control that is disabled or covered.
+        await this.locator(args.ref).click({ timeout: ACTION_TIMEOUT });
+        await this.settle();
+        return this.page.url() === before ? `clicked "${el.name}"` : `clicked "${el.name}", now at ${this.page.url()}`;
+      }
+      case 'type': {
+        const el = await this.live(args.ref);
+        const text = String(args.text ?? '');
+        must(this.gate.check({ kind: 'type', ref: args.ref, element: el, text, submit: !!args.submit }));
+        await this.locator(args.ref).fill(text);
+        if (args.submit) {
+          await this.locator(args.ref).press('Enter');
+          await this.settle();
+          return `typed "${text}" and pressed Enter, now at ${this.page.url()}`;
+        }
+        return `typed "${text}"`;
+      }
+      case 'select': {
+        const el = await this.live(args.ref);
+        must(this.gate.check({ kind: 'select', ref: args.ref, element: el, option: String(args.option) }));
+        await this.locator(args.ref).selectOption({ label: String(args.option) });
+        return `selected "${args.option}"`;
+      }
+      case 'fill_credential': {
+        const el = await this.live(args.ref);
+        const field = args.field === 'password' ? 'password' : 'username';
+        must(this.gate.check({ kind: 'credential', ref: args.ref, element: el, field, pageUrl: this.page.url() }));
+        const value = extra.account?.[field];
+        if (!value) throw new ToolError(`no ${field} is configured for ${this.supplier.name}`);
+        await this.locator(args.ref).fill(value);
+        return `filled the test account ${field}`;
+      }
+      default:
+        throw new ToolError(`unknown tool ${tool}`);
+    }
+  }
+}
+
+export class ToolError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ToolError';
+  }
+}
+
+export class DeniedError extends ToolError {
+  constructor(decision) {
+    super(`DENIED by policy rule ${decision.rule}: ${decision.reason}. This is enforced in code and cannot be worked around.`);
+    this.name = 'DeniedError';
+    this.decision = decision;
+  }
+}
+
+function friendly(err) {
+  const msg = String(err?.message || err);
+  if (/intercepts pointer events/.test(msg)) return 'the click did not land: something else (a dialog or overlay) is covering that control';
+  if (/Timeout .* exceeded/.test(msg)) return 'the page did not respond in time';
+  if (/element is not enabled/.test(msg)) return 'that control is disabled';
+  if (/ERR_BLOCKED_BY_CLIENT|ERR_NAME_NOT_RESOLVED|ERR_ABORTED/.test(msg)) return 'the request was blocked or failed';
+  return msg.split('\n')[0].slice(0, 200);
+}
