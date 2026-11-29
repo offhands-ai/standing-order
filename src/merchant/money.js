@@ -25,7 +25,7 @@ export function displayedMoney(text, currency) {
   const symbol = (display) => new Intl.NumberFormat('en-GB', { style: 'currency', currency, currencyDisplay: display })
     .formatToParts(0).find((part) => part.type === 'currency')?.value;
   const marks = [currency, symbol('symbol'), symbol('narrowSymbol'), ...(currency === 'INR' ? ['Rs.', 'Rs'] : [])];
-  const value = text.trim();
+  const value = text.trim().replace(/\s+(?:ex|exc|excl|inc|incl)\.?\s+VAT$/i, '');
   const mark = marks.find((prefix) => prefix && value.toUpperCase().startsWith(prefix.toUpperCase()));
   if (!mark) return null;
   const amount = value.slice(mark.length).trim();

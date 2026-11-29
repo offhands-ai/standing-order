@@ -9,6 +9,7 @@ test('browser offers accept whole and decimal prices in the job currency', () =>
   assert.equal(browserOfferPrice('Rs. 500', 'INR'), 50000);
   assert.equal(browserOfferPrice('$29.99', 'USD'), 2999);
   assert.equal(browserOfferPrice('£5', 'GBP'), 500);
+  assert.equal(browserOfferPrice('£33.25 ex VAT', 'GBP'), 3325);
   for (const text of ['500', '£500', 'Rs. 50–60', 'Rs. 1,00', 'Rs. 0']) {
     assert.equal(browserOfferPrice(text, 'INR'), null);
   }
