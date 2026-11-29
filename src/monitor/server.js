@@ -31,8 +31,9 @@ const cls = (type) => {
  * @param {string} o.runsDir
  * @param {(runId: string) => void} [o.onApproved]  called after a person approves in the page
  * @param {() => void} [o.onTrigger]               called when a person starts a run from the page
+ * @param {() => boolean} [o.isBusy]               whether a run or placement is in progress
  */
-export function startMonitor({ runsDir, port = 4180, onApproved, onTrigger }) {
+export function startMonitor({ runsDir, port = 4180, onApproved, onTrigger, isBusy = () => false }) {
   const token = crypto.randomBytes(16).toString('hex');
   const json = (res, status, obj) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -129,6 +130,8 @@ export function startMonitor({ runsDir, port = 4180, onApproved, onTrigger }) {
         return json(res, 200, { ok: true });
       }
       if (p === '/api/trigger' && onTrigger) {
+        if (latched(runsDir)) return json(res, 409, { error: 'Clear the kill latch before starting a run.' });
+        if (isBusy()) return json(res, 409, { error: 'A run or placement is still in progress.' });
         onTrigger();
         return json(res, 200, { ok: true });
       }

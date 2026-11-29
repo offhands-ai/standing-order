@@ -161,6 +161,7 @@ async function main() {
       const mon = await startMonitor({
         runsDir,
         port: Number(flags.port || process.env.MONITOR_PORT || 4180),
+        isBusy: () => busy,
         onTrigger: watching ? () => guarded('run', (kill) => once(kill)) : undefined,
         onApproved: (id) => guarded('place', (kill) => placeOrder({ runDir: path.join(runsDir, id), runsDir, headless, kill, log })),
       });

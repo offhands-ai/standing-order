@@ -60,6 +60,7 @@
 <main>
   <div>
     <div id="latch" class="banner red" hidden>Kill switch is latched. Nothing runs and nothing is placed until it is cleared.</div>
+    <div id="trigger-error" class="banner red" role="status" hidden></div>
     <section id="approval" hidden></section>
     <section><h2>Run log (hash-chained)</h2><div id="log" aria-live="polite"></div></section>
   </div>
@@ -151,7 +152,16 @@ async function tick() {
 $('runs').onchange = () => { pinned = true; current = null; tick(); };
 $('kill').onclick = async () => { await post('/api/kill'); tick(); };
 $('resume').onclick = async () => { await post('/api/resume'); tick(); };
-$('trigger').onclick = async () => { pinned = false; await post('/api/trigger'); setTimeout(tick, 400); };
+$('trigger').onclick = async () => {
+  const result = await post('/api/trigger').catch(() => ({ error: 'Could not contact the monitor.' }));
+  const error = $('trigger-error');
+  error.textContent = result.error || '';
+  error.hidden = !result.error;
+  if (result.ok) {
+    pinned = false;
+    setTimeout(tick, 400);
+  }
+};
 tick(); setInterval(tick, 700);
 </script>
 </body>
