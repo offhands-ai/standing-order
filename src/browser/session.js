@@ -43,6 +43,8 @@ export class SupplierSession {
     this.seenFlags = new Set();
     this.sent = 0;
     this.commit = null;
+    this.inflight = new Set();
+    this.lastNet = 0;
   }
 
   async start() {
@@ -81,6 +83,16 @@ export class SupplierSession {
       this.audit.append('gate.deny', { action: { kind: 'websocket', url: ws.url() }, rule: 'R1', reason: 'websockets are not allowed' });
       ws.close();
     });
+
+    // Which requests are on their way, so an action can wait for what it set off.
+    const net = (req, on) => {
+      if (on) this.inflight.add(req);
+      else this.inflight.delete(req);
+      this.lastNet = Date.now();
+    };
+    this.context.on('request', (r) => net(r, true));
+    this.context.on('requestfinished', (r) => net(r, false));
+    this.context.on('requestfailed', (r) => net(r, false));
 
     this.page = await this.context.newPage();
     this.context.on('page', (p) => {
@@ -172,9 +184,18 @@ export class SupplierSession {
     return { ...meta, disabled: meta.disabled || now.disabled, name: meta.name || now.name };
   }
 
-  async settle() {
+  /**
+   * Wait until what the last action set off has landed: no request on its way and none
+   * for a short while. (The browser's own "network idle" only fires once per page load,
+   * so it says nothing about a button that saves in the background and then reloads.)
+   */
+  async settle({ quiet = 300, limit = 5000 } = {}) {
+    const start = Date.now();
+    while (Date.now() - start < limit && !this.kill.tripped) {
+      await new Promise((r) => setTimeout(r, 50));
+      if (!this.inflight.size && Date.now() - Math.max(this.lastNet, start) >= quiet) break;
+    }
     await this.page.waitForLoadState('domcontentloaded').catch(() => {});
-    await this.page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
   }
 
   /**
