@@ -45,7 +45,8 @@ export function readBrowserCart(snap, plan, currency = 'GBP') {
       : cardGroups(snap.cartCards);
   const lines = [];
   const remaining = [...plan];
-  let verified = groups.length === plan.length && groups.length > 0;
+  // A typed quantity that the page has not saved is not the cart.
+  let verified = groups.length === plan.length && groups.length > 0 && !snap.unsavedQuantity;
   for (const group of groups) {
     const matches = remaining.flatMap((want) => {
       const line = group.map((parts) => match(parts, want)).find(Boolean);

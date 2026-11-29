@@ -59,6 +59,8 @@ export class SupplierSession {
     this.inflight = new Set();
     this.lastNet = 0;
     this.failedWrites = 0;
+    // A quantity typed into a field that the page has not been asked to save.
+    this.unsavedQuantity = null;
   }
 
   async start() {
@@ -80,6 +82,7 @@ export class SupplierSession {
       const quiet = req.method() === 'GET' || req.method() === 'HEAD';
       const d = this.gate.check(action, { quiet });
       this.sent++;
+      if (!quiet) this.unsavedQuantity = null;
       if (!d.allow) return route.abort('blockedbyclient');
       const commit = d.rule === 'R3';
       const backgroundWrite = !quiet && ['fetch', 'xhr'].includes(req.resourceType());
@@ -113,6 +116,9 @@ export class SupplierSession {
     this.context.on('requestfailed', (r) => net(r, false));
 
     this.page = await this.context.newPage();
+    this.page.on('framenavigated', (frame) => {
+      if (frame === this.page.mainFrame()) this.unsavedQuantity = null;
+    });
     this.page.on('response', (res) => {
       const req = res.request();
       const header = 'x-amzn-waf-action';
@@ -190,6 +196,7 @@ export class SupplierSession {
     snap.text = this.maskSecrets(renderForModel(snap));
     snap.stable = stableText(snap);
     snap.textHash = sha256(snap.stable);
+    if (this.unsavedQuantity) snap.unsavedQuantity = this.unsavedQuantity;
     this.snap = snap;
     const note = (type, items) => {
       for (const item of items) {
@@ -325,8 +332,13 @@ export class SupplierSession {
           await this.locator(args.ref).press('Enter');
           await this.settle();
           // Many pages ignore Enter in a field; say so rather than let it pass for a save.
+          if (this.sent === sent && /^\d+$/.test(text)) this.unsavedQuantity = { field: el.name, text };
           if (this.sent === sent) return `typed "${text}" and pressed Enter, but the page sent nothing: Enter does not submit this field. Look for a button that does (Update, Save, Add, Search).`;
           return `typed "${text}" and pressed Enter, now at ${this.page.url()}`;
+        }
+        if (/^\d+$/.test(text)) {
+          this.unsavedQuantity = { field: el.name, text };
+          return `typed "${text}". The page has sent nothing, so this is not saved yet. Press the button that saves it (Update, Save, Add).`;
         }
         return `typed "${text}" (not submitted yet)`;
       }

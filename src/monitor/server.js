@@ -67,6 +67,7 @@ export function startMonitor({ runsDir, port = 4180, onApproved, onTrigger, isBu
         latched: latched(runsDir),
         runs: fs.existsSync(runsDir) ? fs.readdirSync(runsDir).filter((d) => fs.existsSync(path.join(runsDir, d, 'run.json'))).sort().reverse().slice(0, 20) : [],
         canTrigger: !!onTrigger,
+        busy: isBusy(),
       });
     }
     if (req.method === 'GET' && p === '/shot') {
@@ -140,6 +141,8 @@ export function startMonitor({ runsDir, port = 4180, onApproved, onTrigger, isBu
         const id = safeId(body.run);
         if (!id) return json(res, 400, { error: 'run?' });
         const approve = p === '/api/approve';
+        // The run that asked is still closing its browsers and has its last log entry to write.
+        if (isBusy()) return json(res, 409, { error: 'The run is still finishing. Decide again in a moment.' });
         const out = decide(path.join(runsDir, id), { hash: String(body.hash || ''), approve, by: 'a person at the monitor' });
         if (out.ok && approve && onApproved) onApproved(id);
         return json(res, out.ok ? 200 : 409, out.ok ? { ok: true, status: out.record.status } : out);

@@ -474,6 +474,12 @@ async function fill(rt, supplier, choice) {
     filledLines.push(line);
     const r = await pursue({
       ...base, goal: goals.addLine(line), tools: [...BROWSER_TOOLS, DONE_TOOL, GIVE_UP_TOOL], maxSteps: 14,
+      handlers: {
+        done: (_args, snap) => snap.unsavedQuantity && {
+          reply: `Not accepted: "${snap.unsavedQuantity.text}" was typed into "${snap.unsavedQuantity.field}" but the page has not saved it. Press the button that saves it (Update, Save, Add), then look at the cart.`,
+          withPage: true,
+        },
+      },
       onBrowserResult: async (_call, previous, current, { uncertainWrite }) => {
         if (!uncertainWrite) return;
         const read = (snap) => readBrowserCart(snap, filledLines, rt.job.currency);

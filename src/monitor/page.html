@@ -5,30 +5,30 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Standing Order monitor</title>
 <style>
-  :root { --bg:#f6f5f1; --card:#fff; --ink:#1c1b19; --mute:#6b6862; --line:#dcd9d1; --red:#b3261e; --green:#1f6f43; --amber:#8a5a00; --blue:#1d4f91; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#161513; --card:#201f1c; --ink:#ecebe6; --mute:#a09c93; --line:#3a3833; --red:#ff8a80; --green:#7fd4a3; --amber:#f0c060; --blue:#9cc2ff; } }
+  :root { --bg:#f6f5f1; --card:#fff; --ink:#1c1b19; --mute:#6b6862; --line:#dcd9d1; --red:#b3261e; --green:#1f6f43; --amber:#8a5a00; --model:#3d3a34; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161513; --card:#201f1c; --ink:#ecebe6; --mute:#a09c93; --line:#3a3833; --red:#ff8a80; --green:#7fd4a3; --amber:#f0c060; --model:#d6d2c8; } }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, sans-serif; }
   header { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--card); position:sticky; top:0; z-index:5; }
   h1 { font-size:16px; margin:0; }
   .stat { display:flex; flex-direction:column; }
   .stat b { font-size:15px; font-variant-numeric:tabular-nums; }
-  .stat span { font-size:11px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
+  .stat span { font-size:12px; color:var(--mute); }
   .spacer { flex:1; }
   button { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
-  button.kill { background:var(--red); border-color:var(--red); color:#fff; font-weight:700; letter-spacing:.03em; }
+  button.kill { background:var(--red); border-color:var(--red); color:#fff; font-weight:700; }
   button.ok { background:var(--green); border-color:var(--green); color:#fff; font-weight:600; }
   button:disabled { opacity:.5; cursor:not-allowed; }
   main { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:14px; padding:14px 16px; }
   @media (max-width: 900px) { main { grid-template-columns:1fr; } }
   section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
-  section h2 { font-size:13px; margin:0 0 8px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
+  section h2 { font-size:15px; margin:0 0 8px; color:var(--ink); }
   #log { font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height:74vh; overflow:auto; }
   #log div { padding:1px 4px; white-space:pre-wrap; overflow-wrap:anywhere; border-left:3px solid transparent; }
   #log .deny { color:var(--red); border-left-color:var(--red); font-weight:600; }
   #log .flag { color:var(--amber); border-left-color:var(--amber); }
   #log .allow { color:var(--mute); }
-  #log .model { color:var(--blue); }
+  #log .model { color:var(--model); }
   #log .head { font-weight:600; margin-top:4px; }
   img { max-width:100%; border:1px solid var(--line); border-radius:4px; display:block; }
   table { border-collapse:collapse; width:100%; margin:8px 0; }
@@ -36,7 +36,6 @@
   td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
   .banner { padding:10px 12px; border-radius:6px; margin-bottom:10px; font-weight:600; }
   .banner.red { background:var(--red); color:#fff; }
-  .pill { display:inline-block; padding:2px 8px; border-radius:999px; border:1px solid var(--line); font-size:12px; }
   code { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12px; overflow-wrap:anywhere; }
   .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .mute { color:var(--mute); }
@@ -55,7 +54,7 @@
   <select id="runs" aria-label="Run"></select>
   <button id="trigger" hidden>Run now</button>
   <button id="resume" hidden>Clear kill latch</button>
-  <button class="kill" id="kill">KILL</button>
+  <button class="kill" id="kill">Kill</button>
 </header>
 <main>
   <div>
@@ -100,27 +99,36 @@ function follow(id) {
   };
 }
 
-function renderApproval(a, run) {
+function renderApproval(a, run, busy) {
   const box = $('approval');
   if (!a) { box.hidden = true; return; }
   box.hidden = false;
-  const key = a.hash + a.status + JSON.stringify(a.outcome || '');
+  const key = a.hash + a.status + JSON.stringify(a.outcome || '') + (busy ? 'busy' : '');
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const pending = a.status === 'pending';
   box.innerHTML = '<h2>Order ' + (pending ? 'waiting for your decision' : esc(a.status)) + '</h2>'
-    + '<p><b>' + esc(a.supplier.name) + '</b> <span class="pill">total ' + money(a.cart.total, a.cart.currency) + '</span></p>'
+    + '<p><b>' + esc(a.supplier.name) + '</b> · total ' + money(a.cart.total, a.cart.currency) + '</p>'
     + '<table><tr><th class="n">Qty</th><th>Product</th><th>Pack</th><th class="n">Unit</th><th class="n">Line</th></tr>'
     + a.cart.lines.map((l) => '<tr><td class="n">' + l.quantity + '</td><td>' + esc(l.title) + '</td><td>' + esc(l.pack) + '</td><td class="n">' + money(l.unit_price, a.cart.currency) + '</td><td class="n">' + money(l.line_total, a.cart.currency) + '</td></tr>').join('')
     + '</table><p>Subtotal ' + money(a.cart.subtotal, a.cart.currency) + ' · delivery ' + money(a.cart.delivery, a.cart.currency) + ' · VAT added ' + money(a.cart.vat, a.cart.currency) + ' · <b>total ' + money(a.cart.total, a.cart.currency) + '</b></p>'
     + '<ul>' + (a.notes || []).map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>'
     + '<p class="mute">Approving covers exactly this cart on exactly this page: <code>' + a.hash + '</code></p>'
     + (a.outcome ? '<p><b>Placement: ' + esc(a.outcome.status) + '</b> ' + esc(a.outcome.detail || '') + '</p>' : '')
-    + (pending ? '<div class="row"><button class="ok" id="approve">Approve and place this order</button><button id="reject">Reject</button></div>' : '')
+    + (pending && busy ? '<p class="mute">The run is closing its browsers. The decision opens when it has finished.</p>' : '')
+    + (pending && !busy ? '<div class="row"><button class="ok" id="approve">Approve and place this order</button><button id="reject">Reject</button></div>' : '')
     + '<details style="margin-top:10px"' + (pending ? ' open' : '') + '><summary>The checkout page as the agent read it</summary><img alt="Checkout page screenshot" src="/shot?name=checkout&run=' + encodeURIComponent(run) + '"></details>';
-  if (pending) {
-    $('approve').onclick = async () => { $('approve').disabled = true; await post('/api/approve', { run, hash: a.hash }); tick(); };
-    $('reject').onclick = async () => { await post('/api/reject', { run, hash: a.hash }); tick(); };
+  if (pending && !busy) {
+    const decide = async (path) => {
+      $('approve').disabled = true;
+      const result = await post(path, { run, hash: a.hash }).catch(() => ({ error: 'Could not contact the monitor.' }));
+      $('trigger-error').textContent = result.error || '';
+      $('trigger-error').hidden = !result.error;
+      if (result.error && $('approve')) $('approve').disabled = false;
+      tick();
+    };
+    $('approve').onclick = () => decide('/api/approve');
+    $('reject').onclick = () => decide('/api/reject');
   }
 }
 
@@ -166,7 +174,7 @@ async function tick() {
     probe.onload = () => { img.src = probe.src; $('live-none').hidden = true; };
     probe.src = '/shot?name=live&run=' + encodeURIComponent(r.runId) + '&t=' + Date.now();
   }
-  renderApproval(s.approval, r.runId);
+  renderApproval(s.approval, r.runId, s.busy);
 }
 $('runs').onchange = () => { pinned = true; current = null; tick(); };
 $('kill').onclick = async () => { await post('/api/kill'); tick(); };

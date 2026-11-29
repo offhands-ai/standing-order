@@ -92,7 +92,7 @@ For the built-in weekly job with approval enabled, stop the demo and run
 Without `--now` the job runs on its schedule (Monday 07:00 local time). In the
 monitor, **Approve and place this order** reopens checkout, verifies the approved
 cart and page, sends the order request once and reads the order list to confirm.
-**Run now** starts a new run. **KILL** aborts active work and latches until you
+**Run now** starts a new run. **Kill** aborts active work and latches until you
 press **Clear kill latch**.
 
 With the shops running, stop the watch process before using the CLI approval path:
@@ -126,7 +126,7 @@ For this run it reports identical input at 87 of 87 steps, the same cart and the
 approval hash.
 
 `traces/2026-11-29-gpt-5-mini-kill-switch/` is the run that followed it, stopped with the
-KILL button 45 seconds in: the log ends with `kill.tripped`, the model request that was
+Kill button 45 seconds in: the log ends with `kill.tripped`, the model request that was
 cancelled in flight, and `run.end: killed`. The trace preserves the cancellation independently of the demo.
 
 ## What is in the test shops

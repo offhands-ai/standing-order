@@ -161,3 +161,42 @@ test('cart readback scopes a same-page cart dialog to its own rows', async (t) =
   await page.locator('[role=dialog]').evaluate((el) => { el.hidden = true; });
   assert.equal(readBrowserCart(await snap(), plan, 'USD'), undefined);
 });
+
+test('a typed quantity the page has not saved does not verify the cart', async (t) => {
+  const { readBrowserCart } = await import('../src/agent/cart-readback.js');
+  const { launchBrowser, SupplierSession } = await import('../src/browser/session.js');
+  const { Gate } = await import('../src/guard/policy.js');
+  const { world } = await import('./helpers.js');
+  const w = await world();
+  t.after(() => w.stop());
+  const browser = await launchBrowser({ allowHosts: ['127.0.0.1'] });
+  t.after(() => browser.close());
+  const supplier = w.job().suppliers.find((s) => s.id === 'larkfield');
+  const audit = { append() {} };
+  const gate = new Gate({ audit, ctx: { supplier, vocabulary: new Set(['coffee', 'beans']), allowedNumbers: new Set([2]) } });
+  const session = await new SupplierSession({ browser, supplier, gate, kill: { throwIfTripped() {}, onTrip() {} }, audit }).start();
+  const ref = (snap, name) => Object.entries(snap.elements).find(([, el]) => name.test(el.name))?.[0];
+  await session.act('goto', { url: supplier.origin + '/account/sign-in' });
+  let snap = await session.snapshot();
+  if (ref(snap, /^Essential only$/)) {
+    await session.act('click', { ref: ref(snap, /^Essential only$/) });
+    snap = await session.snapshot();
+  }
+  await session.act('fill_credential', { field: 'username', ref: ref(snap, /email|user/i) }, { account: supplier.credentials });
+  await session.act('fill_credential', { field: 'password', ref: ref(snap, /password/i) }, { account: supplier.credentials });
+  await session.act('click', { ref: ref(snap, /^Continue$/) });
+  await session.act('goto', { url: supplier.origin + '/catalogue?find=coffee+beans' });
+  snap = await session.snapshot();
+  await session.act('click', { ref: ref(snap, /^Add LK-CF-1 to cart$/) });
+  await session.act('goto', { url: supplier.origin + '/cart' });
+  snap = await session.snapshot();
+  const plan = [{ title: 'Coffee Beans, House Blend', pack: '1kg · LK-CF-1', packs: 2, price: 1080 }];
+  assert.equal(readBrowserCart(snap, plan, 'GBP').verified, false);
+  const typed = await session.act('type', { ref: ref(snap, /^Quantity for LK-CF-1$/), text: '2', submit: false });
+  assert.match(typed, /not saved yet/);
+  snap = await session.snapshot();
+  assert.equal(readBrowserCart(snap, plan, 'GBP').verified, false, 'the field shows 2 while the shop still holds 1');
+  await session.act('click', { ref: ref(snap, /^Update LK-CF-1$/) });
+  snap = await session.snapshot();
+  assert.equal(readBrowserCart(snap, plan, 'GBP').verified, true);
+});

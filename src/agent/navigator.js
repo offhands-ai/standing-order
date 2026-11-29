@@ -139,12 +139,12 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       return end('gave_up', { reason: omitToolArgs ? 'model ended the guest goal' : String(call.args.reason || '').slice(0, 300), steps: step });
     }
     const handler = handlers[call.name];
-    if (!handler) {
+    const out = handler ? await handler(call.args, snap) : undefined;
+    if (!out) {
       if (call.name === 'done') return end('done', { summary: omitToolArgs ? undefined : String(call.args.summary || '').slice(0, 300), steps: step });
       reply(`Tool ${call.name} is not available for this goal.`);
       continue;
     }
-    const out = await handler(call.args, snap);
     const refused = out.final && out.status && out.status !== 'done';
     audit.append('tool.result', { supplier, tool: call.name, ok: refused ? false : !out.reply || !!out.accepted, result: out.reply || out.note || (refused ? `Not accepted: ${out.reason || out.status}` : 'accepted') });
     if (out.final) return end(out.status || 'done', { value: out.value, reason: out.reason, summary: out.note, steps: step });
