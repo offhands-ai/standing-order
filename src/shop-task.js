@@ -24,7 +24,7 @@ export function shopTask(flags) {
           origin: url.origin,
           start_url: url.href,
           commit: local ? ['POST /checkout/place'] : [],
-          ...(local ? {} : { read_only: true }),
+          ...(local ? { account: {} } : { read_only: true }),
         };
         if (job.suppliers.some((s) => s.origin === supplier.origin)) throw new Error('List each site origin once');
         job.suppliers.push(supplier);

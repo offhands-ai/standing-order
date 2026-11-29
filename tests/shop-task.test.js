@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { shopTask } from '../src/shop-task.js';
 import { publicSupplier } from '../src/job.js';
+import { SHOPS } from '../sandbox/shops.js';
 import { decide } from '../src/guard/policy.js';
 
 const task = (...pairs) => shopTask(pairs.map(([name, value]) => ({ name, value })));
@@ -33,4 +34,11 @@ test('unknown storefronts have no write access through the ad-hoc gate', () => {
   assert.equal(decide({ ...request, method: 'GET' }, ctx).allow, true);
   assert.equal(decide({ ...request, method: 'POST' }, ctx).rule, 'R4');
   assert.equal(decide({ kind: 'click', element: { name: 'Place order' } }, ctx).rule, 'C3');
+});
+
+
+test('an ad-hoc task for a built-in shop keeps its local test account', () => {
+  const job = task(['site', `http://127.0.0.1:${SHOPS.northgate.port}/`], ['item', 'Apples'], ['budget', '30']);
+  assert.ok(job.suppliers[0].credentials.username);
+  assert.ok(job.suppliers[0].credentials.password);
 });
