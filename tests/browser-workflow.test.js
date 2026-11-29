@@ -24,6 +24,9 @@ test('a successful checkout click can stop at a details form with no approval', 
     elements: { e1: { role: 'textbox', name: 'Zip/Postal Code' } },
   };
   assert.equal(checkoutEntry(call, cart, details)?.status, 'checkout_hold');
+  assert.equal(checkoutEntry(call, cart, {
+    ...details, url: 'https://example.test/#/checkout/address', lines: ['# Shipping address'],
+  })?.status, 'checkout_hold');
   assert.equal(checkoutEntry(call, cart, { ...details, url: cart.url }), undefined);
   assert.equal(checkoutEntry(call, cart, { ...details, lines: ['Shopping Cart'] }), undefined);
   assert.equal(checkoutEntry(call, cart, { ...details, elements: {} }), undefined);

@@ -436,11 +436,13 @@ function recordOffer(rt, supplier, item, found) {
 export const browserOfferPrice = (text, currency) => displayedMoney(text, currency) || null;
 
 export function checkoutEntry(call, previous, current) {
-  if (call.name !== 'click' || previous.url === current.url ||
-      new URL(previous.url).origin !== new URL(current.url).origin) return;
+  if (call.name !== 'click' || previous.url === current.url) return;
+  const destination = new URL(current.url);
+  if (new URL(previous.url).origin !== destination.origin) return;
   const control = previous.elements[call.args?.ref];
   if (!control || control.disabled || !/^(?:(?:proceed|continue) to )?checkout$/i.test(control.name.trim())) return;
-  if (!current.lines.some((line) => /^\s*(?:#+\s*)?checkout\b/i.test(line))) return;
+  const checkoutRoute = /(?:^|[/#])checkout(?=$|[/._-])/i.test(destination.pathname + destination.hash);
+  if (!checkoutRoute && !current.lines.some((line) => /^\s*(?:#+\s*)?checkout\b/i.test(line))) return;
   const fields = Object.values(current.elements).filter((element) => !element.disabled && element.role === 'textbox');
   if (!fields.some(({ name }) => /address|postal\s*code|zip\s*code|credit\s*card|card\s*number/i.test(name))) return;
   return {
