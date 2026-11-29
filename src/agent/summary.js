@@ -112,12 +112,13 @@ export function writeSummary(runDir) {
     w();
     if (a.status === 'pending') {
       w('```');
-      w(`node src/cli.js approve ${path.basename(runDir)} ${a.hash.slice(0, 12)}`);
-      w(`node src/cli.js reject  ${path.basename(runDir)} ${a.hash.slice(0, 12)}`);
+      w(`node src/cli.js approve ${a.hash.slice(0, 12)} ${path.basename(runDir)}`);
+      w(`node src/cli.js reject  ${a.hash.slice(0, 12)} ${path.basename(runDir)}`);
       w('```');
       w();
     }
     if (a.outcome) w(`Placement: **${a.outcome.status}**${a.outcome.detail ? `: ${a.outcome.detail}` : ''}`);
+    w();
   }
   if (s.denies.length) {
     w('## Actions refused by the gate');
