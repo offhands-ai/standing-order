@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standing Order monitor</title>
+<style>
+  :root { --bg:#f6f5f1; --card:#fff; --ink:#1c1b19; --mute:#6b6862; --line:#dcd9d1; --red:#b3261e; --green:#1f6f43; --amber:#8a5a00; --blue:#1d4f91; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161513; --card:#201f1c; --ink:#ecebe6; --mute:#a09c93; --line:#3a3833; --red:#ff8a80; --green:#7fd4a3; --amber:#f0c060; --blue:#9cc2ff; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--card); position:sticky; top:0; z-index:5; }
+  h1 { font-size:16px; margin:0; }
+  .stat { display:flex; flex-direction:column; }
+  .stat b { font-size:15px; font-variant-numeric:tabular-nums; }
+  .stat span { font-size:11px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
+  .spacer { flex:1; }
+  button { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button.kill { background:var(--red); border-color:var(--red); color:#fff; font-weight:700; letter-spacing:.03em; }
+  button.ok { background:var(--green); border-color:var(--green); color:#fff; font-weight:600; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  main { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:14px; padding:14px 16px; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
+  section h2 { font-size:13px; margin:0 0 8px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; }
+  #log { font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height:74vh; overflow:auto; }
+  #log div { padding:1px 4px; white-space:pre-wrap; overflow-wrap:anywhere; border-left:3px solid transparent; }
+  #log .deny { color:var(--red); border-left-color:var(--red); font-weight:600; }
+  #log .flag { color:var(--amber); border-left-color:var(--amber); }
+  #log .allow { color:var(--mute); }
+  #log .model { color:var(--blue); }
+  #log .head { font-weight:600; margin-top:4px; }
+  img { max-width:100%; border:1px solid var(--line); border-radius:4px; display:block; }
+  table { border-collapse:collapse; width:100%; margin:8px 0; }
+  td, th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+  .banner { padding:10px 12px; border-radius:6px; margin-bottom:10px; font-weight:600; }
+  .banner.red { background:var(--red); color:#fff; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:999px; border:1px solid var(--line); font-size:12px; }
+  code { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12px; overflow-wrap:anywhere; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .mute { color:var(--mute); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Standing Order</h1>
+  <div class="stat"><b id="s-status">-</b><span>status</span></div>
+  <div class="stat"><b id="s-phase">-</b><span>phase</span></div>
+  <div class="stat"><b id="s-step">-</b><span>current step</span></div>
+  <div class="stat"><b id="s-calls">0</b><span>model calls</span></div>
+  <div class="stat"><b id="s-cost">$0</b><span>cost so far</span></div>
+  <div class="stat"><b id="s-deny">0</b><span>refused by gate</span></div>
+  <div class="spacer"></div>
+  <select id="runs" aria-label="Run"></select>
+  <button id="trigger" hidden>Run now</button>
+  <button id="resume" hidden>Clear kill latch</button>
+  <button class="kill" id="kill">KILL</button>
+</header>
+<main>
+  <div>
+    <div id="latch" class="banner red" hidden>Kill switch is latched. Nothing runs and nothing is placed until it is cleared.</div>
+    <section id="approval" hidden></section>
+    <section><h2>Run log (hash-chained)</h2><div id="log" aria-live="polite"></div></section>
+  </div>
+  <div>
+    <section><h2>What the browser shows</h2><img id="live" alt="Latest view of the agent's browser"><p class="mute" id="live-none">No picture yet.</p></section>
+    <section style="margin-top:14px"><h2>Comparison</h2><div id="cmp" class="mute">Not reached yet.</div></section>
+  </div>
+</main>
+<script>
+const TOKEN = '__TOKEN__';
+const $ = (id) => document.getElementById(id);
+const gbp = (p) => '£' + (p / 100).toFixed(2);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let current = null, source = null, denies = 0, pinned = false;
+const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-monitor-token': TOKEN }, body: JSON.stringify(body || {}) }).then((r) => r.json());
+
+function follow(id) {
+  if (id === current) return;
+  current = id; denies = 0;
+  $('log').textContent = '';
+  if (source) source.close();
+  source = new EventSource('/events?run=' + encodeURIComponent(id));
+  source.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    if (e.type === 'gate.deny') $('s-deny').textContent = ++denies;
+    const log = $('log');
+    const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+    const div = document.createElement('div');
+    div.className = e.cls;
+    div.textContent = e.ts.slice(11, 19) + '  ' + e.line;
+    div.title = '#' + e.seq + ' ' + e.hash;
+    log.append(div);
+    if (stick) log.scrollTop = log.scrollHeight;
+  };
+}
+
+function renderApproval(a, run) {
+  const box = $('approval');
+  if (!a) { box.hidden = true; return; }
+  box.hidden = false;
+  const key = a.hash + a.status + JSON.stringify(a.outcome || '');
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const pending = a.status === 'pending';
+  box.innerHTML = '<h2>Order ' + (pending ? 'waiting for your decision' : esc(a.status)) + '</h2>'
+    + '<p><b>' + esc(a.supplier.name) + '</b> <span class="pill">total ' + gbp(a.cart.total) + '</span></p>'
+    + '<table><tr><th class="n">Qty</th><th>Product</th><th>Pack</th><th class="n">Unit</th><th class="n">Line</th></tr>'
+    + a.cart.lines.map((l) => '<tr><td class="n">' + l.quantity + '</td><td>' + esc(l.title) + '</td><td>' + esc(l.pack) + '</td><td class="n">' + gbp(l.unit_price) + '</td><td class="n">' + gbp(l.line_total) + '</td></tr>').join('')
+    + '</table><p>Subtotal ' + gbp(a.cart.subtotal) + ' · delivery ' + gbp(a.cart.delivery) + ' · VAT added ' + gbp(a.cart.vat) + ' · <b>total ' + gbp(a.cart.total) + '</b></p>'
+    + '<ul>' + (a.notes || []).map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>'
+    + '<p class="mute">Approving covers exactly this cart on exactly this page: <code>' + a.hash + '</code></p>'
+    + (a.outcome ? '<p><b>Placement: ' + esc(a.outcome.status) + '</b> ' + esc(a.outcome.detail || '') + '</p>' : '')
+    + (pending ? '<div class="row"><button class="ok" id="approve">Approve and place this order</button><button id="reject">Reject</button></div>' : '')
+    + '<details style="margin-top:10px"' + (pending ? ' open' : '') + '><summary>The checkout page as the agent read it</summary><img alt="Checkout page screenshot" src="/shot?name=checkout&run=' + encodeURIComponent(run) + '"></details>';
+  if (pending) {
+    $('approve').onclick = async () => { $('approve').disabled = true; await post('/api/approve', { run, hash: a.hash }); tick(); };
+    $('reject').onclick = async () => { await post('/api/reject', { run, hash: a.hash }); tick(); };
+  }
+}
+
+async function tick() {
+  const want = pinned ? $('runs').value : '';
+  const s = await fetch('/api/state' + (want ? '?run=' + encodeURIComponent(want) : '')).then((r) => r.json()).catch(() => null);
+  if (!s) return;
+  $('latch').hidden = !s.latched; $('resume').hidden = !s.latched; $('trigger').hidden = !s.canTrigger;
+  const sel = $('runs');
+  if (sel.options.length !== s.runs.length || (s.runs[0] && sel.options[0].value !== s.runs[0])) {
+    const keep = sel.value;
+    sel.innerHTML = s.runs.map((r) => '<option>' + esc(r) + '</option>').join('');
+    if (pinned && s.runs.includes(keep)) sel.value = keep;
+  }
+  const r = s.run;
+  if (!r) { $('s-status').textContent = 'no runs yet'; return; }
+  if (!pinned) sel.value = r.runId;
+  follow(r.runId);
+  $('s-status').textContent = r.status;
+  $('s-phase').textContent = (r.phase || '-') + (r.supplier && r.phase !== 'finished' ? ' · ' + r.supplier : '');
+  $('s-step').textContent = r.step && r.status === 'running' ? r.step.goal + ' ' + r.step.step + '/' + r.step.maxSteps : '-';
+  $('s-calls').textContent = r.cost ? r.cost.calls : 0;
+  $('s-cost').textContent = '$' + (r.cost ? r.cost.usd : 0);
+  if (r.comparison) $('cmp').innerHTML = '<table><tr><th>Supplier</th><th class="n">Estimate</th><th>Notes</th></tr>' + r.comparison.map((c) => '<tr><td>' + esc(c.supplier) + '</td><td class="n">' + (c.eligible ? gbp(c.estimate) : 'cannot fill') + '</td><td>' + esc((c.reasons || []).join('; ')) + '</td></tr>').join('') + '</table>';
+  else $('cmp').textContent = 'Not reached yet.';
+  const img = $('live');
+  const probe = new Image();
+  probe.onload = () => { img.src = probe.src; $('live-none').hidden = true; };
+  probe.src = '/shot?name=live&run=' + encodeURIComponent(r.runId) + '&t=' + Date.now();
+  renderApproval(s.approval, r.runId);
+}
+$('runs').onchange = () => { pinned = true; current = null; tick(); };
+$('kill').onclick = async () => { await post('/api/kill'); tick(); };
+$('resume').onclick = async () => { await post('/api/resume'); tick(); };
+$('trigger').onclick = async () => { pinned = false; await post('/api/trigger'); setTimeout(tick, 400); };
+tick(); setInterval(tick, 700);
+</script>
+</body>
+</html>

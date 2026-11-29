@@ -1,0 +1,272 @@
+#!/usr/bin/env node
+// Command line for Standing Order. `standing-order help` lists the commands.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadJob } from './job.js';
+import { createModel } from './model/index.js';
+import { ReplayModel } from './model/replay.js';
+import { runJob } from './agent/workflow.js';
+import { placeOrder, latestRun, decide } from './agent/place.js';
+import { summarize, describe } from './agent/summary.js';
+import { readApproval } from './guard/approval.js';
+import { verifyChain, readLog } from './audit/log.js';
+import { KillSwitch, setLatch, clearLatch, latched } from './kill.js';
+import { gbp } from './agent/compare.js';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+/** Reads KEY=value lines from .env. Values already in the environment win. */
+function loadEnv(file = path.join(process.cwd(), '.env')) {
+  if (!fs.existsSync(file)) return;
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/i);
+    if (!m || line.trim().startsWith('#')) continue;
+    const value = m[2].replace(/^(['"])(.*)\1$/, '$2');
+    if (value !== '' && process.env[m[1]] === undefined) process.env[m[1]] = value;
+  }
+}
+
+function parseArgs(argv) {
+  const flags = {};
+  const rest = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) rest.push(a);
+    else if (a.includes('=')) flags[a.slice(2, a.indexOf('='))] = a.slice(a.indexOf('=') + 1);
+    else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') && VALUE_FLAGS.has(a.slice(2))) flags[a.slice(2)] = argv[++i];
+    else flags[a.slice(2)] = true;
+  }
+  return { flags, rest };
+}
+const VALUE_FLAGS = new Set(['job', 'runs', 'port', 'every', 'from']);
+
+const HELP = `Standing Order: the weekly supplier reorder, done unattended, stopped at checkout.
+
+  standing-order sandbox                 start the three test shops (leave running)
+  standing-order run                     one run now: survey, compare, fill a cart, ask for approval
+  standing-order watch [--now]           stay up: run on the job's schedule, serve the monitor,
+                                         place the order when a person approves
+  standing-order monitor                 only the monitor page, for looking at runs
+  standing-order approve <hash> [run]    approve the pending order and place it
+  standing-order reject <hash> [run]     reject it
+  standing-order kill                    stop everything now and latch
+  standing-order resume                  clear the kill latch
+  standing-order status [run]            what the latest (or given) run did
+  standing-order show [run]              the run log, one line per entry
+  standing-order verify [run]            check the run log's hash chain
+  standing-order replay <run>            run again from the recorded model steps, no model calls
+
+Options: --job <file> (default jobs/weekly-reorder.json)   --runs <dir> (default runs)
+         --headed (show the browser)   --video   --port <n> (monitor, default 4180)
+         --every <minutes> (watch: repeat on an interval instead of the weekly schedule)`;
+
+async function main() {
+  loadEnv();
+  const [cmd = 'help', ...argv] = process.argv.slice(2);
+  const { flags, rest } = parseArgs(argv);
+  const runsDir = path.resolve(flags.runs || process.env.RUNS_DIR || 'runs');
+  const jobFile = path.resolve(flags.job || process.env.JOB_FILE || path.join(ROOT, 'jobs/weekly-reorder.json'));
+  const headless = !flags.headed;
+  const log = (line) => console.log(`${new Date().toISOString().slice(11, 19)}  ${line}`);
+  const runDirOf = (id) => {
+    const run = id && id !== 'latest' ? id : latestRun(runsDir);
+    if (!run || !fs.existsSync(path.join(runsDir, run))) throw new Error(run ? `no run ${run} in ${runsDir}` : `no runs in ${runsDir} yet`);
+    return path.join(runsDir, run);
+  };
+
+  /** One process, one kill switch: Ctrl-C trips it, a second Ctrl-C exits hard. */
+  const armed = () => {
+    const kill = new KillSwitch({ runsDir });
+    let hits = 0;
+    process.on('SIGINT', () => {
+      if (hits++) process.exit(130);
+      console.log('\nCtrl-C: stopping (again to exit immediately)');
+      setLatch(runsDir, 'Ctrl-C');
+      kill.trip('Ctrl-C');
+    });
+    process.on('SIGTERM', () => kill.trip('SIGTERM'));
+    return kill;
+  };
+
+  const once = async (kill, model = createModel()) => {
+    const job = loadJob(jobFile);
+    log(`Run starting. Job ${job.id}, budget ${gbp(job.budget * 100)}, model ${model.name}`);
+    const out = await runJob({ job, model, runsDir, headless, video: !!flags.video, kill, log });
+    report(out.runDir);
+    return out;
+  };
+
+  const report = (runDir) => {
+    const run = JSON.parse(fs.readFileSync(path.join(runDir, 'run.json'), 'utf8'));
+    const a = readApproval(runDir);
+    console.log(`\nRun ${run.runId}: ${run.status}${run.reason ? ` (${run.reason})` : ''}`);
+    if (run.cost) console.log(`Model calls ${run.cost.calls}, about $${run.cost.usd}`);
+    for (const c of run.comparison || []) console.log(`  ${c.supplier.padEnd(26)} ${c.eligible ? gbp(c.estimate) : 'cannot fill'}${c.reasons?.length ? `  (${c.reasons.join('; ')})` : ''}`);
+    if (a) {
+      console.log(`\nOrder at ${a.supplier.name}: ${a.status}${a.outcome ? ` -> ${a.outcome.status}: ${a.outcome.detail}` : ''}`);
+      for (const l of a.cart.lines) console.log(`  ${String(l.quantity).padStart(3)} x ${l.title} (${l.pack}) ${gbp(l.unit_price)} = ${gbp(l.line_total)}`);
+      console.log(`  subtotal ${gbp(a.cart.subtotal)}, delivery ${gbp(a.cart.delivery)}, VAT added ${gbp(a.cart.vat)}, total ${gbp(a.cart.total)}`);
+      for (const n of a.notes || []) console.log(`  note: ${n}`);
+      if (a.status === 'pending') console.log(`\nTo place it:  standing-order approve ${a.hash.slice(0, 12)}\nTo decline:   standing-order reject ${a.hash.slice(0, 12)}`);
+    }
+    console.log(`Summary: ${path.join(runDir, 'summary.md')}`);
+  };
+
+  switch (cmd) {
+    case 'help':
+    case '--help':
+      console.log(HELP);
+      return 0;
+
+    case 'sandbox': {
+      const { startSandbox } = await import('../sandbox/server.js');
+      await startSandbox({ quiet: false });
+      console.log('Sandbox running. Ctrl-C to stop.');
+      return new Promise(() => {});
+    }
+
+    case 'run': {
+      const out = await once(armed());
+      return out.status === 'awaiting_approval' || out.status === 'no_order' ? 0 : 1;
+    }
+
+    case 'monitor':
+    case 'watch': {
+      const { startMonitor } = await import('./monitor/server.js');
+      const watching = cmd === 'watch';
+      let busy = false;
+      const guarded = async (what, fn) => {
+        if (busy) return log(`${what}: skipped, something is already running`);
+        busy = true;
+        // A fresh switch each time: the previous one stays tripped once used.
+        const kill = new KillSwitch({ runsDir });
+        current = kill;
+        try {
+          await fn(kill);
+        } catch (err) {
+          log(`${what}: ${err.message}`);
+        } finally {
+          kill.dispose();
+          busy = false;
+        }
+        return undefined;
+      };
+      let current = null;
+      const mon = await startMonitor({
+        runsDir,
+        port: Number(flags.port || process.env.MONITOR_PORT || 4180),
+        onTrigger: watching ? () => guarded('run', (kill) => once(kill)) : undefined,
+        onApproved: (id) => guarded('place', (kill) => placeOrder({ runDir: path.join(runsDir, id), runsDir, headless, kill, log })),
+      });
+      console.log(`Monitor: ${mon.url}`);
+      let hits = 0;
+      process.on('SIGINT', () => {
+        if (hits++ || !busy) process.exit(130);
+        console.log('\nCtrl-C: stopping the run (again to exit)');
+        setLatch(runsDir, 'Ctrl-C');
+        current?.trip('Ctrl-C');
+      });
+      if (!watching) return new Promise(() => {});
+      if (flags.now) guarded('run', (kill) => once(kill));
+      const job = loadJob(jobFile);
+      const every = Number(flags.every || 0);
+      let next = every ? Date.now() + every * 60e3 : nextSlot(job.schedule);
+      log(`Next scheduled run: ${new Date(next).toString()}`);
+      setInterval(() => {
+        if (Date.now() < next) return;
+        next = every ? Date.now() + every * 60e3 : nextSlot(job.schedule);
+        guarded('scheduled run', (kill) => once(kill)).then(() => log(`Next scheduled run: ${new Date(next).toString()}`));
+      }, 1000);
+      return new Promise(() => {});
+    }
+
+    case 'approve':
+    case 'reject': {
+      const [hash, id] = rest;
+      if (!hash) throw new Error(`usage: standing-order ${cmd} <hash> [run]`);
+      const runDir = runDirOf(id);
+      const out = decide(runDir, { hash, approve: cmd === 'approve', by: `${process.env.USER || 'operator'} at the command line` });
+      if (!out.ok) {
+        console.error(`Not ${cmd === 'approve' ? 'approved' : 'rejected'}: ${out.error}`);
+        return 1;
+      }
+      if (cmd === 'reject') {
+        console.log('Rejected. Nothing was ordered.');
+        return 0;
+      }
+      const outcome = await placeOrder({ runDir, runsDir, headless, kill: armed(), log });
+      return outcome.status === 'placed' ? 0 : 1;
+    }
+
+    case 'kill':
+      setLatch(runsDir, `${process.env.USER || 'operator'} at the command line`);
+      console.log(`Kill latch set (${path.join(runsDir, 'KILL')}). Running agents stop within a moment; nothing starts until "standing-order resume".`);
+      return 0;
+
+    case 'resume':
+      clearLatch(runsDir);
+      console.log('Kill latch cleared.');
+      return 0;
+
+    case 'status':
+      if (latched(runsDir)) console.log('KILL LATCH IS SET.');
+      report(runDirOf(rest[0]));
+      return 0;
+
+    case 'show': {
+      const runDir = runDirOf(rest[0]);
+      for (const e of readLog(path.join(runDir, 'audit.jsonl'))) console.log(`${String(e.seq).padStart(4)} ${e.ts.slice(11, 23)} ${describe(e)}`);
+      return 0;
+    }
+
+    case 'verify': {
+      const runDir = runDirOf(rest[0]);
+      const v = verifyChain(path.join(runDir, 'audit.jsonl'));
+      console.log(v.ok ? `OK: ${v.entries} entries, head ${v.head}` : `FAILED: ${v.error}`);
+      return v.ok ? 0 : 1;
+    }
+
+    case 'replay': {
+      const from = runDirOf(rest[0]);
+      const model = new ReplayModel(path.join(from, 'audit.jsonl'));
+      const job = loadJob(path.join(from, 'job.json'));
+      log(`Replaying ${path.basename(from)} (${model.steps.length} recorded model steps). The shops must be in the state they were in when it started.`);
+      const out = await runJob({ job, model, runsDir, headless, video: !!flags.video, kill: armed(), log });
+      const r = model.report();
+      const then = summarize(from);
+      const now = summarize(out.runDir);
+      const cart = (s) => JSON.stringify(s.log.filter((e) => e.type === 'cart.verified').map((e) => e.data.cart));
+      console.log(`\nReplay ${out.runId}: ${out.status} (recorded run: ${then.end?.status})`);
+      console.log(`Steps replayed ${r.replayed}/${r.recorded_steps}; the model would have been given identical input at ${r.identical_inputs} of them.`);
+      for (const d of r.diverged) console.log(`  step ${d.step} (${d.goal}): input differs from the recording`);
+      console.log(`Verified cart identical to the recording: ${cart(then) === cart(now) ? 'yes' : 'NO'}`);
+      console.log(`Approval hash identical: ${then.approval && now.approval ? (then.approval.hash === now.approval.hash ? 'yes' : 'NO') : 'n/a'}`);
+      return out.status === then.end?.status && cart(then) === cart(now) ? 0 : 1;
+    }
+
+    default:
+      console.error(`Unknown command "${cmd}".\n\n${HELP}`);
+      return 2;
+  }
+}
+
+/** The next time the job's weekly slot comes round, in local time. */
+function nextSlot(schedule, from = new Date()) {
+  if (!schedule) return Infinity;
+  const day = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(String(schedule.weekday).toLowerCase().slice(0, 3));
+  const [h, m] = String(schedule.time || '07:00').split(':').map(Number);
+  const t = new Date(from);
+  t.setHours(h, m, 0, 0);
+  while (t <= from || (day >= 0 && t.getDay() !== day)) t.setDate(t.getDate() + 1);
+  return t.getTime();
+}
+
+main().then(
+  (code) => process.exit(code ?? 0),
+  (err) => {
+    console.error(err.message);
+    process.exit(1);
+  },
+);
