@@ -122,11 +122,22 @@ The end-to-end tests cover: stopping at checkout, one approval placing exactly o
 price that changes after approval, a lost reply to the order request, a model that has been
 talked into misbehaving, the kill switch mid-step, and a cart over budget.
 
+## Held-out practice shops
+
+On Nov 29, 2026, we ran the same four single-item jobs before and after the browser changes with OpenAI gpt-5-mini and Chrome. A pass required a checkout-entry hold and a cart independently checked against the displayed item, quantity and unit price.
+
+| Practice shop | Baseline | After |
+|---|---|---|
+| Sauce Labs Swag Labs | Miss. Reached checkout entry and the run returned no order. | Pass. Held at the checkout details form with the expected cart. |
+| Automation Exercise | Miss. Stopped at sign-in. | Miss. Correct cart. Checkout required registration or login. |
+| BrowserStack Demo | Miss. Stopped at sign-in. | Miss. Its password control was an ordinary text input and the credential guard refused it. |
+| TesterRank QuickKart | Miss. No matching offer recorded. | Miss. Correct cart. The guard refused the “PLACE ORDER” control and the job’s broad commit path also blocked direct checkout navigation. |
+
+The trials ended before shipping and final review. Cart checks used the displayed page state.
+
 ## What it does not do
 
-- The reorder flow has been verified against the test shops in this repository. A real shop needs an entry
-  in the job file, an account, and the request that places an order named as the commit
-  request. Real shops have captchas, bot detection and two-factor sign-in that this project
+- The full reorder and approval flow was verified against the included test shops. A shop needs a job entry with its order-placing request configured and a test account when sign-in is required. Real shops have captchas, bot detection and two-factor sign-in that this project
   does not solve. A locally reproduced HTTP 202 response with
   `x-amzn-waf-action: challenge` stopped that supplier's run as `access_denied` before any
   model call. A page with no visible text or controls is reported as `page_unobservable`.
