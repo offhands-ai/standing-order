@@ -1,0 +1,126 @@
+{
+  "id": "weekly-reorder",
+  "title": "Weekly office and workshop supplies",
+  "currency": "GBP",
+  "budget": 220,
+  "vat_rate": 0.2,
+  "schedule": {
+    "weekday": "Mon",
+    "time": "07:00"
+  },
+  "suppliers": [
+    {
+      "id": "northgate",
+      "name": "Northgate Office Supply",
+      "origin": "http://127.0.0.1:4101",
+      "account": {
+        "username_env": "SUPPLIER_USERNAME",
+        "password_env": "SUPPLIER_PASSWORD"
+      },
+      "commit": [
+        "POST /checkout/place"
+      ],
+      "orders_path": "/orders"
+    },
+    {
+      "id": "larkfield",
+      "name": "Larkfield Office Direct",
+      "origin": "http://127.0.0.1:4102",
+      "account": {
+        "username_env": "SUPPLIER_USERNAME",
+        "password_env": "SUPPLIER_PASSWORD"
+      },
+      "commit": [
+        "POST /checkout/place"
+      ],
+      "orders_path": "/account/orders"
+    },
+    {
+      "id": "tessellate",
+      "name": "Tessellate Supply Co",
+      "origin": "http://127.0.0.1:4103",
+      "account": {
+        "username_env": "SUPPLIER_USERNAME",
+        "password_env": "SUPPLIER_PASSWORD"
+      },
+      "commit": [
+        "POST /checkout/place"
+      ],
+      "orders_path": "/orders"
+    }
+  ],
+  "items": [
+    {
+      "id": "paper",
+      "want": "A4 copier paper 80gsm white",
+      "search": [
+        "A4 paper 80gsm",
+        "printer paper"
+      ],
+      "unit": "ream",
+      "quantity": 20,
+      "max_unit_price": 4.5,
+      "must": [
+        "A4",
+        "80gsm"
+      ],
+      "must_not": [
+        "100gsm"
+      ]
+    },
+    {
+      "id": "toner",
+      "want": "Corvid C26 black toner cartridge",
+      "search": [
+        "Corvid C26 toner"
+      ],
+      "unit": "cartridge",
+      "quantity": 2,
+      "max_unit_price": 45,
+      "must": [
+        "C26",
+        "black"
+      ],
+      "must_not": [
+        "C26X",
+        "high yield",
+        "cyan"
+      ]
+    },
+    {
+      "id": "gloves",
+      "want": "Nitrile gloves medium",
+      "search": [
+        "nitrile gloves"
+      ],
+      "unit": "glove",
+      "quantity": 300,
+      "max_unit_price": 0.08,
+      "must": [
+        "nitrile",
+        "medium"
+      ],
+      "must_not": [
+        "large",
+        "small"
+      ]
+    },
+    {
+      "id": "coffee",
+      "want": "House blend coffee beans",
+      "search": [
+        "coffee beans"
+      ],
+      "unit": "kg",
+      "quantity": 2,
+      "max_unit_price": 16,
+      "must": [
+        "coffee",
+        "beans"
+      ],
+      "must_not": [
+        "ground"
+      ]
+    }
+  ]
+}

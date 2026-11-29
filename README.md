@@ -73,7 +73,8 @@ To put the shops back as they were: `curl -X POST http://127.0.0.1:4100/reset`.
 
 Put your own `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` and run the same commands.
 The defaults are `gpt-5-mini` and `claude-haiku-4-5`. A full run with `gpt-5-mini` is about
-90 model calls, takes five to six minutes and cost us about $0.06. The offline driver is a
+90 model calls, takes five to six minutes and cost us about $0.06 (the recorded run below:
+87 calls, 5 min 30 s, $0.0545). The offline driver is a
 hand-written script for the three test shops; it exists so that the tests are repeatable and
 the flow can be seen without a key. It goes through the same gate, checks and log, but it is
 not the agent.
@@ -92,6 +93,12 @@ npx standing-order replay traces/2026-11-29-gpt-5-mini-weekly-reorder   # sandbo
 
 `replay` drives a fresh browser through the same shops using the recorded model answers and
 reports whether each step saw the same input and whether the run arrived at the same cart.
+For this run it reports identical input at 87 of 87 steps, the same cart and the same
+approval hash.
+
+`traces/2026-11-29-gpt-5-mini-kill-switch/` is the run that followed it, stopped with the
+KILL button 45 seconds in: the log ends with `kill.tripped`, the model request that was
+cancelled in flight, and `run.end: killed`. Both runs are the ones in the demo video.
 
 ## What is in the test shops
 

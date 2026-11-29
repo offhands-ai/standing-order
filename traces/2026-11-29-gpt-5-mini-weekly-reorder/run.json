@@ -1,0 +1,49 @@
+{
+  "runId": "20261129T074208Z-476b",
+  "jobId": "weekly-reorder",
+  "title": "Weekly office and workshop supplies",
+  "model": "openai/gpt-5-mini",
+  "status": "placed",
+  "phase": "finished",
+  "startedAt": "2026-11-29T07:42:08.012Z",
+  "cost": {
+    "calls": 87,
+    "input_tokens": 109513,
+    "output_tokens": 14403,
+    "usd": 0.0545
+  },
+  "updatedAt": "2026-11-29T07:47:53.051Z",
+  "supplier": "larkfield",
+  "step": {
+    "supplier": "larkfield",
+    "goal": "checkout",
+    "step": 2,
+    "maxSteps": 18
+  },
+  "comparison": [
+    {
+      "supplier": "Northgate Office Supply",
+      "eligible": true,
+      "estimate": 20120,
+      "reasons": []
+    },
+    {
+      "supplier": "Larkfield Office Direct",
+      "eligible": true,
+      "estimate": 20033,
+      "reasons": []
+    },
+    {
+      "supplier": "Tessellate Supply Co",
+      "eligible": false,
+      "estimate": 11510,
+      "reasons": [
+        "toner: out of stock"
+      ]
+    }
+  ],
+  "total": 20033,
+  "approval": "33c8592bec89453198c6dae28e77bd834c9fce59a4106f08df629ff36a14da85",
+  "finishedAt": "2026-11-29T07:47:38.011Z",
+  "reason": "Larkfield Office Direct: the shop answered 303, \"Order LA-00001 received\"; the order list shows the new order for £200.33."
+}

@@ -1,0 +1,67 @@
+{
+  "status": "used",
+  "hash": "33c8592bec89453198c6dae28e77bd834c9fce59a4106f08df629ff36a14da85",
+  "jobId": "weekly-reorder",
+  "supplier": {
+    "id": "larkfield",
+    "name": "Larkfield Office Direct",
+    "origin": "http://127.0.0.1:4102"
+  },
+  "cart": {
+    "lines": [
+      {
+        "title": "Larkfield A4 Paper 80gsm",
+        "pack": "Box of 5 reams · LK-A4-80-5",
+        "quantity": 4,
+        "unit_price": 1496,
+        "line_total": 5984
+      },
+      {
+        "title": "Corvid C26 Toner, Black",
+        "pack": "Single cartridge · LK-TN-C26",
+        "quantity": 2,
+        "unit_price": 3325,
+        "line_total": 6650
+      },
+      {
+        "title": "Nitrile Gloves, Medium",
+        "pack": "Box of 200 · LK-GL-M-200",
+        "quantity": 2,
+        "unit_price": 950,
+        "line_total": 1900
+      },
+      {
+        "title": "Coffee Beans, House Blend",
+        "pack": "1kg · LK-CF-1",
+        "quantity": 2,
+        "unit_price": 1080,
+        "line_total": 2160
+      }
+    ],
+    "subtotal": 16694,
+    "delivery": 0,
+    "vat": 3339,
+    "total": 20033
+  },
+  "pageTextHash": "85abadec808620357a02af702ab8a8c9e4141779a2de428f5235946e55e03b4b",
+  "checkoutUrl": "http://127.0.0.1:4102/checkout",
+  "commitControl": {
+    "name": "Place order",
+    "formAction": "http://127.0.0.1:4102/checkout/place",
+    "formMethod": "POST"
+  },
+  "screenshot": "checkout.png",
+  "notes": [
+    "Next best: Northgate Office Supply, estimated £201.20 before delivery.",
+    "Tessellate Supply Co cannot fill the list: toner: out of stock."
+  ],
+  "requestedAt": "2026-11-29T07:47:37.850Z",
+  "expiresAt": "2026-11-30T07:47:37.850Z",
+  "decidedBy": "a person at the monitor",
+  "decidedAt": "2026-11-29T07:47:50.959Z",
+  "usedAt": "2026-11-29T07:47:52.248Z",
+  "outcome": {
+    "status": "placed",
+    "detail": "Larkfield Office Direct: the shop answered 303, \"Order LA-00001 received\"; the order list shows the new order for £200.33."
+  }
+}

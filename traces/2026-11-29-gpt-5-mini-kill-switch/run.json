@@ -1,0 +1,25 @@
+{
+  "runId": "20261129T074802Z-4399",
+  "jobId": "weekly-reorder",
+  "title": "Weekly office and workshop supplies",
+  "model": "openai/gpt-5-mini",
+  "status": "killed",
+  "phase": "finished",
+  "startedAt": "2026-11-29T07:48:02.225Z",
+  "cost": {
+    "calls": 11,
+    "input_tokens": 13345,
+    "output_tokens": 2041,
+    "usd": 0.0071
+  },
+  "updatedAt": "2026-11-29T07:48:47.307Z",
+  "supplier": "northgate",
+  "step": {
+    "supplier": "northgate",
+    "goal": "find_offers",
+    "step": 3,
+    "maxSteps": 16
+  },
+  "reason": "stopped by the monitor Kill button",
+  "finishedAt": "2026-11-29T07:48:47.307Z"
+}
