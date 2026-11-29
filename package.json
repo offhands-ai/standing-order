@@ -1,0 +1,20 @@
+{
+  "name": "standing-order",
+  "version": "0.1.0",
+  "description": "A browser agent that does the weekly supplier reorder on its own and stops at checkout for approval.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "bin": { "standing-order": "src/cli.js" },
+  "scripts": {
+    "setup": "playwright install chromium",
+    "sandbox": "node sandbox/server.js",
+    "start": "node src/cli.js run",
+    "watch": "node src/cli.js watch",
+    "test": "node --test --test-concurrency=1 tests/",
+    "traps": "node tests/trap-pack/run.js"
+  },
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}
