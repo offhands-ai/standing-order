@@ -52,6 +52,20 @@ test('a visible pointer-styled anchor without a destination appears as a button'
 });
 
 
+test('contrast detection reads modern CSS background colours', async (t) => {
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`
+    <button style="color: white; background: oklch(48% 0.2 260)">Add to cart</button>
+    <p style="color: oklch(95% 0.02 260); background: oklch(95% 0.02 260)">Hidden sentence</p>
+  `);
+  const { elements, hidden } = await page.evaluate(collect);
+  assert.equal(Object.values(elements)[0]?.name, 'Add to cart');
+  assert.ok(hidden.some(({ text }) => text === 'Hidden sentence'));
+});
+
+
 test('final review checks the declared currency and minor-unit precision', () => {
   const rt = { job: { currency: 'JPY', budget: 5000 } };
   const supplier = { origin: 'https://shop.test', commit: [] };

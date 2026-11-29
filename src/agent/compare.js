@@ -20,9 +20,10 @@ export function unitsFromPack(pack, unit) {
     m = /(\d+)\s*g\b/.exec(s);
     return m ? Number(m[1]) / 1000 : null;
   }
-  let m = new RegExp(`(\\d+)\\s*(?:x\\s*)?${u}s?\\b`).exec(s);
+  const literalUnit = u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let m = new RegExp(`(\\d+)\\s*(?:x\\s*)?${literalUnit}s?\\b`).exec(s);
   if (m) return Number(m[1]);
-  if (new RegExp(`\\b(single|one)\\s+${u}\\b`).test(s)) return 1;
+  if (new RegExp(`\\b(single|one)\\s+${literalUnit}\\b`).test(s)) return 1;
   m = /\b(?:box|pack|case|bag|roll|carton) of (\d+)\b/.exec(s);
   if (m) return Number(m[1]);
   if (/^(each|single)$/.test(s)) return 1;

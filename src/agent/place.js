@@ -23,7 +23,7 @@ export async function placeOrder({ runDir, runsDir = path.dirname(runDir), headl
   const rec = readApproval(runDir);
   if (!rec) throw new Error('this run has no approval request');
   const job = loadJob(path.join(runDir, 'job.json'), env);
-  if (job.suppliers.some((supplier) => supplier.merchant_protocol)) throw new Error('guest shopping runs cannot place orders');
+  if (job.stop_only || job.suppliers.some((supplier) => supplier.merchant_protocol)) throw new Error('guest shopping runs cannot place orders');
   const supplier = job.suppliers.find((s) => s.id === rec.supplier.id);
   const audit = new AuditLog(path.join(runDir, 'audit.jsonl'), { secrets: job.suppliers.map((s) => s.credentials.password) });
   const finish = (outcome) => {

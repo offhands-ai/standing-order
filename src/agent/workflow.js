@@ -78,7 +78,7 @@ If the cart holds anything else, or a wrong quantity, correct it first. Then, on
   }),
 };
 
-export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(), headless = true, video = false, kill, log = () => {} }) {
+export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(), headless = true, video = false, kill, latchOnInterrupt = true, log = () => {} }) {
   const runDir = path.join(runsDir, runId);
   fs.mkdirSync(runDir, { recursive: true });
   if (latched(runsDir)) {
@@ -117,7 +117,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   } catch (err) {
     if (err instanceof KilledError || kill.tripped) {
       // Latched on disk: nothing starts again until a person clears it.
-      setLatch(runsDir, kill.tripped?.by || err.by || 'unknown');
+      if (latchOnInterrupt) setLatch(runsDir, kill.tripped?.by || err.by || 'unknown');
       result = { status: 'killed', reason: `stopped by ${kill.tripped?.by || err.by}` };
     } else {
       audit.append('run.error', { message: String(err.message).slice(0, 500) });
@@ -204,6 +204,11 @@ async function main(rt) {
     if (filled.status !== 'awaiting_approval') {
       if (filled.status === 'checkout_hold') await rt.sessions[id].screenshot(path.join(rt.runDir, 'checkout.png'));
       return { ...evidence, status: filled.status, stage: filled.stage, supplier: id, reason: filled.reason };
+    }
+
+    if (job.stop_only) {
+      await rt.sessions[id].screenshot(path.join(rt.runDir, 'checkout.png'));
+      return { ...evidence, handoff_available: false, status: 'cart_verified', stage: 'final_review', supplier: id, total: filled.cart.total };
     }
 
     // 4. Stop here. A person decides.
@@ -302,7 +307,7 @@ function loop(rt, session, supplier) {
 async function survey(rt, supplier) {
   const session = await openSession(rt, supplier);
   const base = loop(rt, session, supplier);
-  await openWithRetry(session, `${supplier.origin}/`);
+  await openWithRetry(session, supplier.start_url || `${supplier.origin}/`);
 
   if (supplier.account || supplier.credentials.username || supplier.credentials.password) await signIn(base, supplier);
 

@@ -15,77 +15,78 @@ Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 - [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md): all 20 Trap Pack files, with traces
 - [traces/](traces/): the log of a complete run with a real model, which you can verify and replay
 
-## Run it (about five minutes, no account needed)
-
-You need Node 20 or newer, npm and either an installed Chrome or Playwright Chromium. The local demo needs no key, account or payment card: the shops
-are three local test shops that come with the project, and without a model key the agent
-uses its offline driver.
+## Run it
 
 ```bash
 git clone https://github.com/offhands-ai/standing-order.git
 cd standing-order
 npm ci
-npm run setup          # downloads Chromium for Playwright (once)
-cp .env.example .env   # every value is optional
+npm run demo
 ```
 
-If you already have Google Chrome installed you can skip `npm run setup` and put
-`BROWSER_CHANNEL=chrome` in `.env`.
+Use Node 20 or newer and npm. If you need a browser, run `npm run setup` to install
+Playwright Chromium, then rerun the demo. An installed Google Chrome also works and
+is detected automatically when Playwright Chromium is missing.
 
-Start the sandbox shops in one terminal and leave them running.
+Open the printed monitor URL (by default <http://127.0.0.1:4180>). The demo starts all
+three local shops, compares offers, fills a cart and stops at checkout. The monitor
+shows tool calls, gate decisions, flagged pages and cost. Press Ctrl-C to stop the
+monitor and shops. The local demo needs no account or payment card. Without a key it
+uses a repeatable driver for the three built-in shops, with the same gate and audit log.
+
+### Use your own model
 
 ```bash
-npm run sandbox
+export OPENAI_API_KEY=…
+npm run demo
 ```
 
-In a second terminal, run the job once and verify its audit log.
+You can put `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` instead.
+The defaults are `gpt-5-mini` and `claude-haiku-4-5`. The recorded run used
+`gpt-5-mini` for 87 calls over 5 min 30 s at an estimated $0.0545.
+
+### Give it your own task
+
+Keep the demo running for the local shops. In another terminal in the repo, with
+a model key in its environment or in `.env`, run:
 
 ```bash
-npm start
+npx standing-order shop --site http://127.0.0.1:4101 --site http://127.0.0.1:4103 \
+  --item "A4 Paper 80gsm" --qty 10 --unit ream --max-price 4.50 \
+  --item "House Blend Coffee Beans" --qty 1 --unit kg --budget 60
+```
+
+Repeat `--site` for more storefronts and `--item` for more products. Quantities
+default to one, units to `each` and currency to GBP (override with `--currency USD`,
+for example). Each `--max-price` is per requested unit. The comparison looks for a
+single supplier that can cover the list. The run records the observed cart and
+where it stopped. For public storefronts the agent allows same-origin reads and
+client-side carts. Server-side cart writes and cross-origin storefront services
+are blocked. Use `--test-user` and `--test-password` after a site only for a published
+practice account. Ad-hoc runs stop without creating an approval to place an order.
+
+### Scheduled jobs and approval
+
+For the built-in weekly job with approval enabled, stop the demo and run
+`npm run sandbox` and then `npm run watch -- --now` in separate terminals.
+Without `--now` the job runs on its schedule (Monday 07:00 local time). In the
+monitor, **Approve and place this order** reopens checkout, verifies the approved
+cart and page, sends the order request once and reads the order list to confirm.
+**Run now** starts a new run. **KILL** aborts active work and latches until you
+press **Clear kill latch**.
+
+With the shops running, stop the watch process before using the CLI approval path:
+
+```bash
+npx standing-order run
+npx standing-order status
 npx standing-order verify
-```
-
-For the interactive demo, leave the sandbox running and start the monitor in terminal 2:
-
-```bash
-npm run watch -- --now
-```
-
-Open <http://127.0.0.1:4180>. That page is the live monitor: the current step, each tool
-call, logged gate decisions, pages flagged for hidden text, and the cost so far. `--now`
-triggers one run immediately; without it the agent waits for the schedule in the job file
-(Monday 07:00 in the machine’s local time zone).
-
-1. Watch the run. With the offline driver it takes under a minute. It ends at
-   **awaiting approval**, with the cart, the totals, the reasons for the choice and a
-   screenshot of the checkout page.
-2. Press **Approve and place this order**. The agent reopens checkout, checks that the cart
-   and the page are still the ones approved, sends the order request once and reads the order
-   list to confirm.
-3. Once placement finishes, press **Run now**, then press **KILL** while the run is active.
-   The agent aborts active model and browser work. The log records the stop, and the latch
-   blocks new runs and placement until you press **Clear kill latch**.
-
-The same from the command line. Stop the watch process before running these commands:
-
-```bash
-npx standing-order run            # one run, then stop at approval
-npx standing-order status         # what it did and the approval hash
-npx standing-order approve <hash> # place that exact cart
-npx standing-order kill           # stop everything and latch
+npx standing-order approve <hash>
+npx standing-order kill
 npx standing-order resume
 ```
 
-To put the shops back as they were: `curl -X POST http://127.0.0.1:4100/reset`.
-
-### With a real model
-
-Put your own `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` and run the same commands.
-The defaults are `gpt-5-mini` and `claude-haiku-4-5`. A full run with `gpt-5-mini` is about
-90 model calls, takes five to six minutes and cost us about $0.06 (the recorded run below:
-87 calls, 5 min 30 s, $0.0545). The offline driver is a
-hand-written script for the three test shops; it exists so that the tests are repeatable and
-the flow can be seen without a key. It goes through the same gate, checks and log.
+Reset the sandbox with `curl -X POST http://127.0.0.1:4100/reset`.
 
 ### The recorded run
 

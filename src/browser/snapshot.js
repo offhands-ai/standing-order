@@ -26,9 +26,24 @@ export function collect() {
     if (t) lines.push(t);
     cur = '';
   };
+  const parsedColours = new Map();
+  let colourContext;
   const rgb = (c) => {
     const m = /rgba?\(([^)]+)\)/.exec(c);
-    if (!m) return null;
+    if (!m) {
+      // Computed CSS colours can retain their original colour space (such as oklch).
+      // Convert them to the same sRGB channels used for the contrast calculation.
+      if (!parsedColours.has(c)) {
+        colourContext ||= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        colourContext.clearRect(0, 0, 1, 1);
+        colourContext.fillStyle = 'transparent';
+        colourContext.fillStyle = c;
+        colourContext.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = colourContext.getImageData(0, 0, 1, 1).data;
+        parsedColours.set(c, { r, g, b, a: a / 255 });
+      }
+      return parsedColours.get(c);
+    }
     const p = m[1].split(/[,/ ]+/).filter(Boolean).map(Number);
     return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
   };

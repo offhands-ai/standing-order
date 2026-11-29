@@ -13,7 +13,7 @@ const NAV_TIMEOUT = 15000;
 export async function launchBrowser({ headless = true, allowHosts = [], channel = process.env.BROWSER_CHANNEL || undefined } = {}) {
   // Second layer under the request filter: names outside the allowlist do not resolve at all.
   const rules = ['MAP * ~NOTFOUND', ...allowHosts.map((h) => `EXCLUDE ${h}`)].join(', ');
-  return chromium.launch({
+  const options = {
     headless,
     channel,
     args: [
@@ -24,7 +24,20 @@ export async function launchBrowser({ headless = true, allowHosts = [], channel 
       '--no-first-run',
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     ],
-  });
+  };
+  try {
+    return await chromium.launch(options);
+  } catch (err) {
+    if (channel || !err.message.includes("Executable doesn't exist")) throw err;
+    try {
+      const browser = await chromium.launch({ ...options, channel: 'chrome' });
+      console.log('Playwright Chromium is missing. Using installed Google Chrome.');
+      return browser;
+    } catch (chromeError) {
+      if (!/Executable doesn't exist|distribution 'chrome' is not found/i.test(chromeError.message)) throw chromeError;
+      throw new Error('No browser found. Install Google Chrome or run npm run setup to install Playwright Chromium.');
+    }
+  }
 }
 
 export class SupplierSession {

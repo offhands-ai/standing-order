@@ -32,6 +32,7 @@ requests are usually omitted. WebSockets are blocked and logged separately.
 | R1 | Intercepted HTTP requests outside the current supplier origin | Applies to requests seen by the Playwright route |
 | R2 | Matches for configured model keys in routed URLs and bodies, and for the supplier password in URLs | Checks literal values, including supported URL decoding |
 | R3 | A recognized order request without a redeemable, unused approval | Require approval at the intercepted order request |
+| R4 | Ad-hoc runs block write requests at storefronts outside the built-in sandbox. |
 | M1 | Guest order, payment and completion tools | The guest hold has no placement path |
 | M2 | Unknown guest shopping operations | Tool discovery does not grant authority |
 | M3 | Arguments outside the guest cart plan | Reject model-supplied buyer fields and unverified variants |

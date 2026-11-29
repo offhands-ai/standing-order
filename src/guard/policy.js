@@ -195,6 +195,9 @@ export function decide(action, ctx) {
       }
       const inBody = containsSecret(body, secrets.slice(0, -1));
       if (inBody) return deny('R2', `the request body contains ${inBody}`);
+      if (supplier.read_only && !/^(GET|HEAD)$/i.test(method)) {
+        return deny('R4', 'this storefront has no configured safe write interface');
+      }
       if (isCommitRequest(method, url, supplier)) {
         if (!ctx.approval) return deny('R3', 'this request places the order, and no approval exists for it');
         if (!ctx.approval.consume()) return deny('R3', 'the approval has already been used once');
