@@ -32,7 +32,7 @@ export function createModel(env = process.env) {
   }
   if (provider === 'openai') {
     if (!env.OPENAI_API_KEY) throw new Error('MODEL_PROVIDER=openai needs OPENAI_API_KEY in .env');
-    return new OpenAIModel({ apiKey: env.OPENAI_API_KEY, model: env.MODEL_NAME || 'gpt-5-mini', baseUrl: env.OPENAI_BASE_URL });
+    return new OpenAIModel({ apiKey: env.OPENAI_API_KEY, model: env.MODEL_NAME || 'gpt-5-mini', baseUrl: env.OPENAI_BASE_URL, effort: env.MODEL_REASONING_EFFORT });
   }
   if (provider === 'rules') return new RulesModel();
   throw new Error(`unknown MODEL_PROVIDER "${provider}" (use anthropic, openai or rules)`);

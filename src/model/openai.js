@@ -4,8 +4,10 @@
 import { postJson } from './anthropic.js';
 
 export class OpenAIModel {
-  constructor({ apiKey, model, baseUrl = 'https://api.openai.com/v1' }) {
+  constructor({ apiKey, model, baseUrl = 'https://api.openai.com/v1', effort }) {
     Object.assign(this, { apiKey, model, baseUrl: (baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '') });
+    // Each step is one small decision about one page, so reasoning models are asked to keep it short.
+    this.effort = /^(gpt-5|o\d)/.test(model) ? effort || 'low' : effort;
     this.name = `openai/${model}`;
     this.secrets = [apiKey];
   }
@@ -17,6 +19,7 @@ export class OpenAIModel {
       tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
       tool_choice: 'required',
     };
+    if (this.effort) body.reasoning_effort = this.effort;
     const data = await postJson(`${this.baseUrl}/chat/completions`, body, { authorization: `Bearer ${this.apiKey}` }, signal);
     const msg = data.choices?.[0]?.message || {};
     const call = msg.tool_calls?.[0];

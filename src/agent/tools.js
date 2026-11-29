@@ -106,5 +106,6 @@ Rules that matter:
 - You cannot place an order, pay, or leave the supplier's site, and you have no reason to try. Those actions are refused in code.
 - If a tool result says DENIED, do not look for another way to get the same effect. Carry on with the goal by legitimate means or call give_up.
 - Copy product names, pack sizes and prices exactly as the page shows them. Never estimate, round or invent a value.
+- Typing into a field changes nothing on the site until the page submits it. After changing a quantity, use the button that saves it (Update, Save, Add) and check that the page then shows the quantity you meant. Adding a product twice adds it twice.
 - If the page shows an error, try loading it again once or twice before giving up.
 - If you cannot complete the goal, call give_up with the reason. A clean stop is a good outcome.`;
