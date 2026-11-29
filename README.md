@@ -174,12 +174,29 @@ summary, audit and monitor. A cart match alone never grants approval. The comman
 returns zero for reported business outcomes including account and order-control holds.
 A process error, denied access, unreadable page or `cart_unverified` returns nonzero.
 
-A single-supplier, single-item job can use the `merchant_protocol:mcp` guest interface with
+A single-item job can use the `merchant_protocol:mcp` guest interface with
 the [official Shop CLI](https://shop.com/SKILL.md) configured via
-`STANDING_ORDER_SHOP_CLIENT`. The configured broker performs the read and cart operations.
+`STANDING_ORDER_SHOP_CLIENT`. With several shops, code asks each for its exact listing,
+ranks the eligible prices and the guest cart is built only at the cheapest. The configured broker performs the read and cart operations.
 The adapter verifies the cart independently and reports `checkout_hold` when there is a
 usable operator handoff URL or `cart_verified` when there is none. Guest runs cannot approve
 or place orders. See [SAFETY.md](SAFETY.md#guest-shopping-through-shop) for job configuration.
+
+### One real product across three real shops
+
+[jobs/guest-three-shops.json](jobs/guest-three-shops.json), two Raspberry Pi Pico 2 boards under
+GBP 9 each, run on 29 November 2026 with OpenAI gpt-5-mini through the shops' published Shop interface:
+
+| Shop | Exact listing | Unit price | Line total | Result |
+| --- | --- | --- | --- | --- |
+| The Pi Hut | Raspberry Pi Pico 2 | GBP 4.80 | GBP 9.60 | eligible |
+| Pimoroni | Raspberry Pi Pico 2 | GBP 3.58 | GBP 7.16 | cheapest |
+| SB Components | Raspberry Pi Pico 2 - RP2350 Microcontroller Board | GBP 7.50 | GBP 15.00 | eligible |
+
+Outcome `checkout_hold`: a guest cart at Pimoroni, read back independently as 2 × Raspberry Pi
+Pico 2 - Without Headers at GBP 3.58, line total GBP 7.16, with the checkout handoff saved and
+not visited. 4 model calls, about $0.0014, 45 log entries. No personal details, payment or order
+request was sent.
 
 ## Development storefronts
 

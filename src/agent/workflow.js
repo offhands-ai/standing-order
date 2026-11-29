@@ -16,7 +16,7 @@ import { pursue } from './navigator.js';
 import { compare, mismatch, unitsFromPack, norm } from './compare.js';
 import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
 import { currencyDigits, displayedMoney, formatMoney, observedAmounts, toMinorUnits } from '../merchant/money.js';
-import { runShopGuest } from '../merchant/shop.js';
+import { runShopComparison } from '../merchant/shop.js';
 import { finalReviewControls, isCartPage, isCartSurface, readBrowserCart } from './cart-readback.js';
 import { writeSummary } from './summary.js';
 
@@ -108,7 +108,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   try {
     const supplier = job.suppliers[0];
     if (supplier.merchant_protocol) {
-      result = await runShopGuest(rt, supplier, makeGateContext({ job, supplier, model, kill }));
+      result = await runShopComparison(rt, (s) => makeGateContext({ job, supplier: s, model, kill }));
     } else {
       rt.browser = await launchBrowser({ headless, allowHosts: job.suppliers.map((s) => new URL(s.origin).hostname) });
       kill.onTrip(() => rt.browser.close().catch(() => {}));

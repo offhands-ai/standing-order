@@ -115,7 +115,7 @@ buttons and intercepted requests. See the [status table](README.md#browser-and-m
 
 ## Guest shopping through Shop
 
-A single-supplier, single-item job can set `supplier.merchant_protocol` to
+A single-item job can set `supplier.merchant_protocol` on every supplier to
 `{ "transport": "shop_cli", "country": "GB" }`.
 The job needs an exact product title, an integer quantity, a unit-price ceiling and a
 budget and unit-price limit in the explicit job currency (for example, `"currency": "GBP"`). Set `allow_checkout_entry` in the protocol config if a guest checkout
@@ -136,6 +136,13 @@ visiting them. A verified cart with no usable URL reports `cart_verified` and an
 unavailable handoff, even if the merchant returned a checkout ID. Guest runs stop without creating an approval request and are
 excluded from live replay. The guest audit records request names, argument field
 names, gate decisions and the cart readback. It omits free-form model arguments.
+
+With several Shop suppliers, code searches each shop for its exact listing (`title` in the
+protocol config when a shop names the product differently), ranks the eligible unit prices and
+logs `merchant.compare`. The cart is built at the cheapest shop. A dearer shop is used only when
+the cheaper shop itself fails or its offer is gone. If the model leaves an eligible offer unused
+it gets one more attempt at that shop and the run then ends with no cart. A cart line must carry
+the offer's variant ID and the listing's title, alone or followed by the chosen option.
 
 ## 2. Live monitoring
 

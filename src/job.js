@@ -30,9 +30,10 @@ export function validateJob(job, { source = 'Shopping task', env = process.env, 
       const item = job.items?.[0];
       const digits = currencyDigits(job.currency);
       const clientPath = env.STANDING_ORDER_SHOP_CLIENT;
-      if (job.suppliers.length !== 1 || job.items?.length !== 1 || config.transport !== 'shop_cli' ||
-          !/^[A-Z]{2}$/.test(config.country) || !Number.isSafeInteger(item?.quantity)) {
-        problems.push('Shop guest jobs require one supplier, one item, a country and an integer quantity');
+      if (!job.suppliers.every((other) => other.merchant_protocol) || job.items?.length !== 1 || config.transport !== 'shop_cli' ||
+          !/^[A-Z]{2}$/.test(config.country) || !Number.isSafeInteger(item?.quantity) ||
+          (Object.hasOwn(config, 'title') && (typeof config.title !== 'string' || !config.title.trim()))) {
+        problems.push('Shop guest jobs require Shop suppliers only, one item, a country and an integer quantity');
       }
       if (Object.hasOwn(config, 'client_path')) problems.push('client_path is not accepted in Shop job data');
       if (typeof clientPath !== 'string' || !path.isAbsolute(clientPath)) {
