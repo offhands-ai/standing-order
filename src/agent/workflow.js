@@ -413,7 +413,10 @@ export function checkCart(rt, supplier, choice, args, snap) {
   // The plan: the right things, the right number of them, at the price that was compared.
   const left = [...cart.lines];
   for (const want of choice.lines) {
-    const i = left.findIndex((l) => norm(l.title) === norm(want.title) && (norm(l.pack).includes(norm(want.pack)) || norm(want.pack).includes(norm(l.pack) || '\u0000')));
+    // A shop may word the line differently in the cart ("Box of 10 reams, A4 paper"), so a
+    // line that contains the listing's title and its pack counts when no line matches exactly.
+    let i = left.findIndex((l) => norm(l.title) === norm(want.title) && (norm(l.pack).includes(norm(want.pack)) || norm(want.pack).includes(norm(l.pack) || '\u0000')));
+    if (i < 0) i = left.findIndex((l) => norm(l.title).includes(norm(want.title)) && norm(`${l.title} ${l.pack}`).includes(norm(want.pack)));
     if (i < 0) return { ok: false, reason: `the cart report has no line for "${want.title}" (${want.pack})` };
     const got = left.splice(i, 1)[0];
     if (got.quantity !== want.packs) return { ok: false, reason: `"${want.title}" (${want.pack}) has quantity ${got.quantity}; it must be ${want.packs}` };
