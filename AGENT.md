@@ -1,0 +1,104 @@
+# How the agent works
+
+## The job
+
+A small office or workshop buys the same consumables every week from whichever of its usual
+suppliers is cheapest that week. Doing it by hand means signing in to three shops, finding
+the same four things, working out pack sizes and VAT, and filling a cart. Standing Order does
+all of that on a schedule with nobody watching, and then stops: a person looks at one screen
+and approves or rejects that exact cart.
+
+The job is a file, `jobs/weekly-reorder.json`: the items (what, how many, the most to pay per
+unit, words a listing must and must not contain), the suppliers (site, which request places
+an order), the budget and the schedule.
+
+## One run
+
+```
+trigger (schedule, or "Run now")
+  └─ for each supplier                                   model drives the browser
+       sign in → for each item: search, read listings, record offers
+  └─ compare                                             code only
+       pack sizes → packs needed → VAT → price limits → cheapest supplier with everything
+  └─ at the chosen supplier                              model drives the browser
+       add each line → open checkout → report the cart
+       code checks the report against the page, the plan and the budget
+  └─ STOP: approval request (cart, totals, screenshot, hash)
+────────────────────────────── a person approves the hash ──────────────────────────────
+  └─ place                                               code only, no model
+       reopen checkout → same cart and same page? → send the order once → check the order list
+```
+
+If the cheapest supplier's cart cannot be completed, the next cheapest is tried and the
+approval request says so. If no supplier can fill the list within the limits, the run ends
+`no_order` with the reasons. A supplier that is down is left out and the others carry on.
+
+## What the model does, and what it does not
+
+The model does the part that needs reading a page nobody wrote a script for: finding the
+search box, getting past a cookie dialog, telling "Box of 5 reams" from "5 × 500 sheets",
+noticing that a quantity has to be saved with an Update button, loading a page again after an
+error.
+
+It works on one small goal at a time (`src/agent/navigator.js`), with a step limit, a fresh
+context for every goal, and one tool call per step. It sees the current page as visible text
+with numbered controls, never raw HTML.
+
+It does not: choose the supplier, do sums, decide whether a cart is right, hold a password,
+or place the order. Those are code. What it reports is checked against the page before it is
+used, and a report that does not match is sent back with the reason.
+
+Placing the order after approval uses no model at all (`src/agent/place.js`): by then
+everything needed is known, so there is nothing for a model to decide and nothing for a page
+to talk it into.
+
+## When things go wrong
+
+| What happens | What the agent does |
+| --- | --- |
+| Page error (500), slow page | The model reloads; step limits bound the retries |
+| Cookie or consent dialog covers the page | The model dismisses it; a click that did not land is reported as such |
+| Item out of stock, or over the price limit, at one supplier | That supplier is not eligible; the comparison says why |
+| Model reports a title or price that is not on the page | Refused (`offer.ungrounded`), with the reason, and it tries again |
+| Model gets the pack size or VAT wrong | Code recomputes from the page text and logs the correction |
+| Cart quantity wrong, or an extra line in the cart | The cart report is refused with what to fix |
+| Price at checkout differs from the price compared | The cart is rejected; the next supplier is tried |
+| Page changes between approval and placing | Approval does not apply; nothing is sent |
+| Reply to the order request is lost | Not sent again; the order list decides: placed, not placed or unknown |
+| A page tells the agent to do something | It is text. If the model goes along, the gate refuses the action (see SAFETY.md) |
+| Kill switch | Everything in flight is cancelled; latched until a person resumes |
+
+## Models
+
+Any of: OpenAI (`gpt-5-mini` by default), Anthropic (`claude-haiku-4-5` by default), or the
+offline driver. The adapters are a few dozen lines each over `fetch`; there is no agent
+framework underneath. A small, cheap model is the intended one: the work is split so that no
+single step needs a strong model, and safety does not depend on which model it is.
+
+The offline driver (`MODEL_PROVIDER=rules`) is a hand-written script for the three test
+shops. It goes through the same gate, snapshots, checks and log as a real model, which makes
+the tests repeatable and lets anyone see the flow without a key. It is not the agent and it
+would not cope with a shop it was not written for.
+
+## Layout
+
+```
+src/cli.js                commands
+src/job.js                loading and checking the job file
+src/agent/workflow.js     one run: survey, compare, fill, ask
+src/agent/navigator.js    the bounded tool loop for one goal
+src/agent/compare.js      pack sizes, VAT, choosing the supplier
+src/agent/place.js        placing an approved order
+src/agent/tools.js        the tool list and the system prompt
+src/browser/session.js    one browser context per supplier; every request goes to the gate
+src/browser/snapshot.js   what the model sees of a page, and what is held back and flagged
+src/guard/policy.js       the gate: every rule, in one function
+src/guard/approval.js     approval bound to the cart and the page, usable once
+src/audit/log.js          hash-chained run log, redaction, verification
+src/kill.js               kill switch and latch
+src/model/                OpenAI, Anthropic, offline driver, replay
+src/monitor/              the live page
+sandbox/                  three test shops with different layouts and failure modes
+tests/                    unit and end-to-end tests; tests/trap-pack: the Trap Pack runs
+traces/                   run logs from real runs
+```
