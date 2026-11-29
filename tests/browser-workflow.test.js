@@ -75,7 +75,7 @@ test('fresh cart readback associates the observed quantity and price with each r
   await page.setContent(`
     <h1>Shopping Cart</h1>
     <table><tr><th>Product</th><th>Quantity</th><th>Unit price</th></tr>
-    <tr><td>Blue pen</td><td><input type="number" value="2"></td><td>USD 5.50</td></tr></table>
+    <tr><td>Blue pen</td><td><input type="number" value="2"></td><td><span>USD</span> <span>5.50</span></td></tr></table>
   `);
   const plan = [{ title: 'Blue pen', pack: 'each', packs: 2, price: 550 }];
   const snap = await page.evaluate(collect);

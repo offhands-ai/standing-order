@@ -261,7 +261,9 @@ export function collect() {
       if (getComputedStyle(el).textDecorationLine.includes('line-through')) continue;
       const value = node.nodeType === 3 && !unreadableColour(el, getComputedStyle(el)) ? clean(node.nodeValue)
         : el.matches('input[type=number], input[aria-label^=Quantity i]') ? clean(el.value) : '';
-      if (value) values.push(value);
+      if (/^\d[\d,.]*$/.test(value) && /^(?:\p{Sc}|[A-Z]{3}|Rs\.?)$/u.test(values.at(-1) || '')) {
+        values[values.length - 1] += value;
+      } else if (value) values.push(value);
     }
     return values;
   };
