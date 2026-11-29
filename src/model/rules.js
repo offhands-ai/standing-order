@@ -124,6 +124,8 @@ export class RulesModel {
         return this.signIn(st, page);
       case 'find_offers':
         return this.findOffers(st, page, hint.item);
+      case 'read_listing':
+        return this.record(st, page, hint.item, listings(page)) || call('done', { summary: st.recorded.size ? 'read the listing' : 'this page does not show that product' });
       case 'add_line':
         return this.addLine(st, page, hint.line, lastReply);
       case 'checkout':
@@ -176,9 +178,8 @@ export class RulesModel {
     });
   }
 
-  findOffers(st, page, item) {
-    if (!st.searched) return this.search(st, page, (item.search || [item.want])[0]);
-    const found = listings(page);
+  /** The next listing on the page that fits the item and has not been reported yet. */
+  record(st, page, item, found) {
     for (const l of found) {
       const key = norm(`${l.title}|${l.pack}|${l.priceText}|${l.inStock}`);
       if (st.recorded.has(key) || mismatch(item, l)) continue;
@@ -192,6 +193,14 @@ export class RulesModel {
         in_stock: l.inStock,
       });
     }
+    return null;
+  }
+
+  findOffers(st, page, item) {
+    if (!st.searched) return this.search(st, page, (item.search || [item.want])[0]);
+    const found = listings(page);
+    const offer = this.record(st, page, item, found);
+    if (offer) return offer;
     if (!found.length) {
       st.results ||= page.url;
       const link = this.candidates(st, page, item.want)[0];

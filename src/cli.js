@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs as parseOptions } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { shopTask } from './shop-task.js';
+import { reviewTask, shopTask } from './shop-task.js';
 import { loadJob } from './job.js';
 import { createModel } from './model/index.js';
 import { ReplayModel } from './model/replay.js';
@@ -42,7 +42,7 @@ function parseArgs(argv) {
   }
   return { flags, rest };
 }
-const VALUE_FLAGS = new Set(['job', 'runs', 'port', 'every', 'from']);
+const VALUE_FLAGS = new Set(['job', 'runs', 'port', 'every', 'from', 'page']);
 
 const HELP = `Standing Order: the weekly supplier reorder, done unattended, stopped at checkout.
 
@@ -63,6 +63,9 @@ const HELP = `Standing Order: the weekly supplier reorder, done unattended, stop
   standing-order show [run]              the run log, one line per entry
   standing-order verify [run]            check the run log's hash chain
   standing-order replay <run>            run again from the recorded model steps, no model calls
+  standing-order review <run> --page <url>
+                                         open the listing a run selected across shops and read it;
+                                         nothing is clicked, typed or added
 
 <run> is a run id under runs/, or a path such as traces/2026-11-29-gpt-5-mini-weekly-reorder.
 
@@ -140,7 +143,7 @@ async function main() {
     console.log(`Summary: ${path.join(runDir, 'summary.md')}`);
   };
 
-  const runExitCode = (status) => ['awaiting_approval', 'checkout_hold', 'cart_verified', 'account_required', 'order_control_blocked', 'no_order'].includes(status) ? 0 : 1;
+  const runExitCode = (status) => ['awaiting_approval', 'checkout_hold', 'cart_verified', 'account_required', 'order_control_blocked', 'no_order', 'listing_reviewed', 'listing_differs'].includes(status) ? 0 : 1;
 
   switch (cmd) {
     case 'help':
@@ -158,6 +161,12 @@ async function main() {
     case 'shop': {
       const job = shopTask(shop.tokens.filter((token) => shoppingOptions.includes(token.name)));
       const out = await once(armed(), createModel(), job);
+      return runExitCode(out.status);
+    }
+
+    case 'review': {
+      if (!rest[0] || typeof flags.page !== 'string') throw new Error('usage: standing-order review <run> --page <url>');
+      const out = await once(armed(), createModel(), reviewTask(runDirOf(rest[0]), flags.page));
       return runExitCode(out.status);
     }
 

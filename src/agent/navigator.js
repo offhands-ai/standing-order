@@ -89,7 +89,8 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
     if (!tools.some((t) => t.name === call.name)) {
       onUnknownTool?.(call.name);
       audit.append('tool.unknown', { supplier, tool: call.name });
-      reply(`There is no tool called ${call.name}.`);
+      // The page stays in view, so the goal can go on with the tools there are.
+      reply(`There is no tool called ${call.name}.`, snap.text);
       continue;
     }
 

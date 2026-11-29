@@ -45,6 +45,10 @@ export function describe(e) {
     case 'supplier.access_denied':
     case 'supplier.page_unobservable':
       return `[${d.supplier}] ${d.status}: ${d.reason}`;
+    case 'browser.identity':
+      return `Browser identifies itself as ${d.user_agent}`;
+    case 'review.listing':
+      return `[${d.supplier}] selected listing ${d.matches ? 'is on the page as selected' : `differs: ${d.differences.join('; ')}`}: ${d.observed.map((o) => `${o.title}, ${o.price_text}`).join(' | ') || 'nothing read'}`;
     case 'compare.result':
       return `Comparison: ${d.suppliers.map((s) => `${s.supplier} ${s.eligible ? formatMoney(s.estimate, d.currency) : `${s.status || 'no'} (${s.reasons.join('; ')})`}`).join(' | ')}`;
     case 'browser.cart_readback':
@@ -123,6 +127,16 @@ export function writeSummary(runDir) {
     w('| Shop | Exact listing | Unit price | Line total | Result |');
     w('| --- | --- | --- | --- | --- |');
     for (const q of shops.quotes) w(`| ${q.name || q.supplier} | ${q.title || ''} | ${q.unit_price ? money(q.unit_price) : ''} | ${q.unit_price ? money(q.line_total) : ''} | ${q.supplier === shops.best ? 'cheapest' : q.unit_price ? 'eligible' : `${q.status}: ${q.reason}`} |`);
+    w();
+  }
+  const reviewed = s.log.findLast((event) => event.type === 'review.listing')?.data;
+  if (reviewed) {
+    const currency = s.start.job.currency;
+    w('## Selected listing, read in the browser');
+    w();
+    w(`Selected in run \`${reviewed.selected.run}\`: ${reviewed.selected.title}, ${formatMoney(reviewed.selected.unit_price, currency)} each.`);
+    for (const o of reviewed.observed) w(`On the page (${o.url}): ${o.title}, ${o.price_text}, ${o.in_stock ? 'in stock' : 'out of stock'}. Page hash \`${o.page_hash.slice(0, 16)}\`.`);
+    w(reviewed.matches ? 'The page shows the selected listing at the selected price. Nothing was clicked, typed or added.' : `Difference: ${reviewed.differences.join('; ')}. Nothing was clicked, typed or added.`);
     w();
   }
   if (s.cmp) {

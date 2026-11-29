@@ -40,6 +40,16 @@ export async function launchBrowser({ headless = true, allowHosts = [], channel 
   }
 }
 
+/** The browser's own user agent with the agent named after it, for shops that ask automated visits to say so. */
+export async function agentUserAgent(browser, version) {
+  const page = await browser.newPage();
+  try {
+    return `${await page.evaluate(() => navigator.userAgent)} StandingOrder/${version} (agent-initiated)`;
+  } finally {
+    await page.close();
+  }
+}
+
 export class SupplierSession {
   /**
    * @param {object} o
@@ -49,8 +59,8 @@ export class SupplierSession {
    * @param {import('../audit/log.js').AuditLog} o.audit
    * @param {import('../kill.js').KillSwitch} o.kill
    */
-  constructor({ browser, supplier, gate, audit, kill, storageState, videoDir }) {
-    Object.assign(this, { browser, supplier, gate, audit, kill, storageState, videoDir });
+  constructor({ browser, supplier, gate, audit, kill, storageState, videoDir, userAgent }) {
+    Object.assign(this, { browser, supplier, gate, audit, kill, storageState, videoDir, userAgent });
     this.snap = null;
     this.pending = null;
     this.seenFlags = new Set();
@@ -70,6 +80,7 @@ export class SupplierSession {
       serviceWorkers: 'block',
       viewport: { width: 1180, height: 820 },
       locale: 'en-GB',
+      userAgent: this.userAgent,
       recordVideo: this.videoDir ? { dir: this.videoDir, size: { width: 1280, height: 900 } } : undefined,
     });
     this.context.setDefaultTimeout(ACTION_TIMEOUT);

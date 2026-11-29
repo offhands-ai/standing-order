@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { validateJob } from './job.js';
+import { readLog, verifyChain } from './audit/log.js';
 import { SHOPS } from '../sandbox/shops.js';
 
 const sandboxShop = (origin) => Object.entries(SHOPS).find(([, shop]) => origin === `http://127.0.0.1:${shop.port}`);
@@ -70,4 +73,38 @@ export function shopTask(flags) {
     }
   }
   return validateJob(job, { testAccounts });
+}
+
+/**
+ * A read-only look at the listing an earlier run selected through a shop's agent
+ * interface. The selection comes from that run's verified log; the page address is
+ * given by the person, and must be on the selected shop.
+ */
+export function reviewTask(runDir, page) {
+  const file = path.join(runDir, 'audit.jsonl');
+  const chain = verifyChain(file);
+  if (!chain.ok) throw new Error(`the run log does not verify: ${chain.error}`);
+  const compared = readLog(file).findLast((entry) => entry.type === 'merchant.compare')?.data;
+  const quote = compared?.quotes.find((q) => q.supplier === compared.best);
+  if (!quote?.unit_price) throw new Error('that run holds no selection made across shops');
+  const recorded = JSON.parse(fs.readFileSync(path.join(runDir, 'job.json'), 'utf8'));
+  const shop = recorded.suppliers.find((s) => s.id === quote.supplier);
+  let url;
+  try {
+    url = new URL(page);
+  } catch {
+    throw new Error('--page needs the address of the selected listing');
+  }
+  if (url.origin !== new URL(shop.origin).origin || url.username || url.password) throw new Error(`--page must be a page on ${shop.origin}`);
+  const { id, want, unit, quantity, must, must_not } = recorded.items[0];
+  return validateJob({
+    id: `review-${path.basename(runDir)}`,
+    title: `Selected listing at ${shop.name}`,
+    currency: recorded.currency,
+    budget: recorded.budget,
+    stop_only: true,
+    review: { run: path.basename(runDir), supplier: quote.supplier, title: quote.title, variant_id: quote.variant_id, unit_price: quote.unit_price, quantity: compared.quantity },
+    suppliers: [{ id: shop.id, name: shop.name, origin: shop.origin, start_url: url.href, commit: [], read_only: true }],
+    items: [{ id, want, unit, quantity, must, must_not }],
+  });
 }

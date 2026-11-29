@@ -9,7 +9,7 @@ import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched, setLatch } from '../kill.js';
 import { Gate, vocabularyFor } from '../guard/policy.js';
 import { requestApproval } from '../guard/approval.js';
-import { launchBrowser, SupplierSession, SupplierPageError, ToolError } from '../browser/session.js';
+import { agentUserAgent, launchBrowser, SupplierSession, SupplierPageError, ToolError } from '../browser/session.js';
 import { CostMeter } from '../model/index.js';
 import { publicSupplier } from '../job.js';
 import { pursue } from './navigator.js';
@@ -19,6 +19,8 @@ import { currencyDigits, displayedMoney, formatMoney, observedAmounts, toMinorUn
 import { runShopComparison } from '../merchant/shop.js';
 import { finalReviewControls, isCartPage, isCartSurface, readBrowserCart } from './cart-readback.js';
 import { writeSummary } from './summary.js';
+
+const { version: VERSION } = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 
 export const newRunId = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, 'Z')}-${crypto.randomBytes(2).toString('hex')}`;
 
@@ -61,6 +63,12 @@ const goals = {
 The listing must mention: ${(item.must || []).join(', ') || '(nothing specific)'}. It must not be: ${(item.must_not || []).join(', ') || '(no exclusions)'}.
 Use the shop's search (a search that works: "${(item.search || [item.want])[0]}"). Open product pages or further result pages if the results do not show pack and price.
 Call record_offer once for every matching listing and pack size, including any that are out of stock. Then call done. If the shop does not sell it, call done and say so.`,
+  }),
+  readListing: (item) => ({
+    kind: 'read_listing',
+    item,
+    text: `This page should be the listing for: ${item.want}. Read it; there is nothing to click.
+Call record_offer once with the title and the price exactly as the page shows them for the selected option, then call done. If the page shows no pack description, report an empty pack and one unit per pack. If this page is not that product, call done and say so.`,
   }),
   addLine: (line) => ({
     kind: 'add_line',
@@ -112,7 +120,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
     } else {
       rt.browser = await launchBrowser({ headless, allowHosts: job.suppliers.map((s) => new URL(s.origin).hostname) });
       kill.onTrip(() => rt.browser.close().catch(() => {}));
-      result = await main(rt);
+      result = job.review ? await review(rt) : await main(rt);
     }
   } catch (err) {
     if (err instanceof KilledError || kill.tripped) {
@@ -240,6 +248,52 @@ async function main(rt) {
   return { status, reason: `no cart could be completed: ${problems.map((p) => p.text).join(' | ')}` };
 }
 
+/**
+ * A listing that was chosen through another interface, opened once in the browser and
+ * read. The model has no tool that clicks, types or navigates here; it can only report
+ * what the page shows, and code sets that beside the recorded selection.
+ */
+async function review(rt) {
+  const { job, audit, state, log } = rt;
+  const supplier = job.suppliers[0];
+  const item = job.items[0];
+  const selected = job.review;
+  state({ phase: 'review', supplier: supplier.id });
+  log(`Opening the selected listing at ${supplier.name}`);
+  let session;
+  const found = [];
+  try {
+    session = await openSession(rt, supplier);
+    await openWithRetry(session, supplier.start_url);
+    await pursue({
+      ...loop(rt, session, supplier),
+      goal: goals.readListing(item),
+      tools: [RECORD_OFFER_TOOL, DONE_TOOL, GIVE_UP_TOOL],
+      handlers: { record_offer: async (args, snap) => ({ ...(await recordOffer(rt, supplier, item, found)(args, snap)), withPage: true }) },
+      maxSteps: 6,
+    });
+  } catch (err) {
+    if (!(err instanceof SupplierPageError) || rt.kill.tripped) throw err;
+    await leaveUnchecked(rt, supplier, err);
+    return { status: err.status, stage: 'listing', supplier: supplier.id, reason: err.message };
+  }
+  await session.screenshot(path.join(rt.runDir, 'listing.png'));
+  const money = (amount) => formatMoney(amount, job.currency);
+  const words = (s) => norm(s).replace(/[^\p{L}\p{N}.]+/gu, ' ').trim();
+  const observed = found.map(({ title, pack, price, price_text, in_stock, url, page_hash }) => ({ title, pack, price, price_text, in_stock, url, page_hash }));
+  const named = observed.filter((o) => words(o.title).includes(words(selected.title)) || words(selected.title).includes(words(o.title)));
+  const differences = [];
+  if (!observed.length) differences.push('no listing for the item could be read from the page');
+  else if (!named.length) differences.push(`the page names "${observed[0].title}", the selection "${selected.title}"`);
+  else if (!named.some((o) => o.price === selected.unit_price)) differences.push(`the page shows ${named.map((o) => o.price_text).join(', ')}, the selection was ${money(selected.unit_price)}`);
+  audit.append('review.listing', { supplier: supplier.id, selected, observed, matches: !differences.length, differences });
+  log(differences.length ? `  differs: ${differences.join('; ')}` : `  the page shows the selected listing at ${money(selected.unit_price)}`);
+  return {
+    status: differences.length ? 'listing_differs' : 'listing_reviewed', stage: 'listing', supplier: supplier.id,
+    reason: differences.join('; ') || undefined,
+  };
+}
+
 async function leaveUnchecked(rt, supplier, err) {
   const failure = { status: err.status, reason: err.message };
   rt.failed[supplier.id] = failure;
@@ -271,6 +325,11 @@ function publishComparison(rt) {
 async function openSession(rt, supplier) {
   const ctx = makeGateContext({ job: rt.job, supplier, model: rt.model, kill: rt.kill });
   const gate = new Gate({ audit: rt.audit, ctx });
+  // A shop we hold no account with is told that this visit is an agent's.
+  if (supplier.read_only && !rt.userAgent) {
+    rt.userAgent = await agentUserAgent(rt.browser, VERSION);
+    rt.audit.append('browser.identity', { user_agent: rt.userAgent });
+  }
   const session = new SupplierSession({
     browser: rt.browser,
     supplier: publicSupplier(supplier),
@@ -278,6 +337,7 @@ async function openSession(rt, supplier) {
     audit: rt.audit,
     kill: rt.kill,
     videoDir: rt.video ? path.join(rt.runDir, 'video') : undefined,
+    userAgent: supplier.read_only ? rt.userAgent : undefined,
   });
   await session.start();
   session.ctx = ctx;
