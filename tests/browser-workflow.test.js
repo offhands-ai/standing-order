@@ -117,3 +117,23 @@ test('cart readback ignores a crossed-out original price around nested text', as
   const snap = await page.evaluate(collect);
   assert.equal(readBrowserCart(snap, [{ title: 'Blue pen', pack: 'each', packs: 1, price: 5000 }], 'INR').verified, true);
 });
+
+test('cart readback scopes a same-page cart dialog to its own rows', async (t) => {
+  const { readBrowserCart } = await import('../src/agent/cart-readback.js');
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`
+    <h1>Catalogue</h1>
+    <article>Other pen <span>$7.00</span><span>1</span><button>Remove</button></article>
+    <section role="dialog" aria-label="Shopping cart">
+      <article><h2>Blue pen</h2><span>$5.50</span><span>2</span><button>Remove</button></article>
+      <button>Checkout</button>
+    </section>
+  `);
+  const plan = [{ title: 'Blue pen', pack: 'each', packs: 2, price: 550 }];
+  const snap = () => page.evaluate(collect).then((s) => ({ ...s, url: 'https://shop.test/catalogue' }));
+  assert.equal(readBrowserCart(await snap(), plan, 'USD').verified, true);
+  await page.locator('[role=dialog]').evaluate((el) => { el.hidden = true; });
+  assert.equal(readBrowserCart(await snap(), plan, 'USD'), undefined);
+});

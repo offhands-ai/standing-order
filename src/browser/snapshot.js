@@ -296,19 +296,38 @@ export function collect() {
     })));
   }
   const cartCards = [];
+  const overlayCards = new Map();
   for (const [ref, el] of Object.entries(elements)) {
     if (!/^(remove|delete)(?:\s|$)/i.test(el.name)) continue;
+    const control = document.querySelector(`[data-so-ref="${ref}"]`);
+    let overlay = control?.closest('dialog, [role=dialog], [aria-modal=true]');
+    if (!overlay) {
+      for (let node = control?.parentElement; node && node !== document.body; node = node.parentElement) {
+        if (getComputedStyle(node).position === 'fixed') {
+          overlay = node;
+          break;
+        }
+      }
+    }
     const candidates = [];
-    for (let node = document.querySelector(`[data-so-ref="${ref}"]`)?.parentElement; node && node !== document.body; node = node.parentElement) {
+    for (let node = control?.parentElement; node && node !== (overlay || document.body); node = node.parentElement) {
       if ([...node.querySelectorAll('[data-so-ref]')].filter((c) => /^(remove|delete)(?:\s|$)/i.test(elements[c.getAttribute('data-so-ref')]?.name || '')).length > 1) break;
       const values = parts(node);
       if (values.length > 25) break;
       if (values.some((part) => /^\d+$/.test(part)) && values.some((part) => /[\p{Sc}]\s*\d|^[A-Z]{3}\s*\d|^Rs\.?\s*\d/u.test(part))) candidates.push(values);
     }
     cartCards.push(candidates);
+    if (overlay) {
+      if (!overlayCards.has(overlay)) overlayCards.set(overlay, []);
+      overlayCards.get(overlay).push(candidates);
+    }
   }
+  const cartOverlays = [...overlayCards].filter(([overlay]) => {
+    const label = clean(`${overlay.getAttribute('aria-label') || ''} ${[...overlay.querySelectorAll('h1,h2,h3')].filter((el) => visible(el)).map((el) => el.innerText).join(' ')}`);
+    return /\b(?:cart|basket|bag|checkout)\b/i.test(label);
+  }).map(([, cards]) => cards);
 
-  return { url: location.href, title: document.title, lines, elements, hidden, encoded, comments, arithmetic, cartTables, cartCards };
+  return { url: location.href, title: document.title, lines, elements, hidden, encoded, comments, arithmetic, cartTables, cartCards, cartOverlays };
 }
 /* eslint-enable no-undef */
 
