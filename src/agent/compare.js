@@ -38,12 +38,16 @@ export function mismatch(item, offer) {
 /**
  * @param {object} job
  * @param {object[]} offers  [{ supplier, item, title, pack, price, includes_vat, units_per_pack, in_stock }]
- * @param {object} failed    supplier id -> reason, for suppliers that could not be surveyed
+ * @param {object} failed    supplier id -> reason or { status, reason }, for suppliers left out of comparison
  */
 export function compare(job, offers, failed = {}) {
   const rate = job.vat_rate ?? 0.2;
   const suppliers = job.suppliers.map((s) => {
-    if (failed[s.id]) return { supplier: s.id, name: s.name, eligible: false, reasons: [failed[s.id]], lines: [] };
+    const failure = failed[s.id];
+    if (failure) {
+      const { status, reason } = typeof failure === 'string' ? { reason: failure } : failure;
+      return { supplier: s.id, name: s.name, eligible: false, status, reasons: [reason], lines: [] };
+    }
     const lines = [];
     const reasons = [];
     for (const item of job.items) {

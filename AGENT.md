@@ -30,8 +30,11 @@ trigger (schedule, or "Run now")
 ```
 
 If the cheapest supplier's cart cannot be completed, the next cheapest is tried and the
-approval request says so. If no supplier can fill the list within the limits, the run ends
-`no_order` with the reasons. A supplier whose sign-in fails is left out and the others carry on.
+approval request says so. If no eligible supplier is found, the run reports the reasons. A supplier whose sign-in fails
+is left out and the others carry on. A main-document `x-amzn-waf-action: challenge` response
+ends work for that supplier with `access_denied`. A goal that sees a page with no visible
+text or controls ends with `page_unobservable`. Both outcomes leave the supplier unchecked
+in the comparison.
 
 ## What the model does, and what it does not
 

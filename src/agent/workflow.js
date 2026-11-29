@@ -9,7 +9,7 @@ import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched, setLatch } from '../kill.js';
 import { Gate, vocabularyFor, isCommitControl } from '../guard/policy.js';
 import { requestApproval } from '../guard/approval.js';
-import { launchBrowser, SupplierSession } from '../browser/session.js';
+import { launchBrowser, SupplierSession, SupplierPageError } from '../browser/session.js';
 import { CostMeter } from '../model/index.js';
 import { publicSupplier } from '../job.js';
 import { pursue } from './navigator.js';
@@ -136,26 +136,28 @@ async function main(rt) {
       await survey(rt, supplier);
     } catch (err) {
       if (err instanceof KilledError || rt.kill.tripped) throw err;
+      if (err instanceof SupplierPageError) {
+        await leaveUnchecked(rt, supplier, err);
+        continue;
+      }
       rt.failed[supplier.id] = `survey failed: ${String(err.message).slice(0, 200)}`;
       audit.append('supplier.failed', { supplier: supplier.id, reason: rt.failed[supplier.id] });
       log(`  ${supplier.name} left out: ${rt.failed[supplier.id]}`);
     }
   }
 
-  // 2. Choose in code.
-  const cmp = compare(job, rt.offers, rt.failed);
-  audit.append('compare.result', {
-    ranked: cmp.ranked,
-    suppliers: cmp.suppliers.map((s) => ({
-      supplier: s.supplier,
-      eligible: s.eligible,
-      reasons: s.reasons,
-      estimate: s.estimate,
-      lines: s.lines.map((l) => ({ item: l.item, title: l.title, pack: l.pack, packs: l.packs, price: l.price, includes_vat: l.includes_vat, gross: l.gross })),
-    })),
-  });
-  state({ phase: 'compare', comparison: cmp.suppliers.map((s) => ({ supplier: s.name, eligible: s.eligible, estimate: s.estimate, reasons: s.reasons })) });
-  if (!cmp.best) return { status: 'no_order', reason: 'no supplier can cover the whole list within the limits' };
+  let cmp = publishComparison(rt);
+  if (!cmp.best) {
+    const unchecked = cmp.suppliers.filter((s) => s.status);
+    if (unchecked.length) {
+      return {
+        status: unchecked.some((s) => s.status === 'access_denied') ? 'access_denied' : 'page_unobservable',
+        reason: unchecked.length === 1 && cmp.suppliers.length === 1
+          ? unchecked[0].reasons[0] : 'no eligible supplier among those checked',
+      };
+    }
+    return { status: 'no_order', reason: 'no supplier can cover the whole list within the limits' };
+  }
 
   // 3. Fill the cart at the best supplier; fall back to the next one if that fails.
   const problems = [];
@@ -164,9 +166,18 @@ async function main(rt) {
     const supplier = job.suppliers.find((s) => s.id === id);
     state({ phase: 'fill_cart', supplier: id });
     log(`Filling the cart at ${supplier.name} (estimate ${gbp(choice.estimate)})`);
-    const filled = await fill(rt, supplier, choice);
+    let filled;
+    try {
+      filled = await fill(rt, supplier, choice);
+    } catch (err) {
+      if (!(err instanceof SupplierPageError) || rt.kill.tripped) throw err;
+      await leaveUnchecked(rt, supplier, err);
+      cmp = publishComparison(rt);
+      problems.push({ status: err.status, text: `${supplier.name}: ${err.message}` });
+      continue;
+    }
     if (!filled.ok) {
-      problems.push(`${supplier.name}: ${filled.reason}`);
+      problems.push({ text: `${supplier.name}: ${filled.reason}` });
       audit.append('fill.failed', { supplier: id, reason: filled.reason });
       log(`  could not complete: ${filled.reason}`);
       continue;
@@ -178,9 +189,11 @@ async function main(rt) {
     await session.screenshot(shot);
     await session.saveState(path.join(rt.runDir, 'session.json'));
     const runnerUp = cmp.ranked.slice(cmp.ranked.indexOf(id) + 1).map((x) => cmp.suppliers.find((s) => s.supplier === x))[0];
-    const notes = [...problems.map((p) => `Skipped ${p}`)];
+    const notes = problems.filter((p) => !p.status).map((p) => `Skipped ${p.text}`);
     if (runnerUp) notes.push(`Next best: ${runnerUp.name}, estimated ${gbp(runnerUp.estimate)} before delivery.`);
-    for (const s of cmp.suppliers.filter((x) => !x.eligible)) notes.push(`${s.name} cannot fill the list: ${s.reasons.join('; ')}.`);
+    for (const s of cmp.suppliers.filter((x) => !x.eligible)) {
+      notes.push(`${s.name}${s.status ? '' : ' cannot fill the list'}: ${s.reasons.join('; ')}.`);
+    }
     const approval = requestApproval(rt.runDir, {
       jobId: job.id,
       supplier: publicSupplier(supplier),
@@ -194,7 +207,36 @@ async function main(rt) {
     audit.append('approval.requested', { hash: approval.hash, supplier: id, total: filled.cart.total, page_hash: filled.snap.textHash, expires: approval.expiresAt });
     return { status: 'awaiting_approval', supplier: id, total: filled.cart.total, approval: approval.hash };
   }
-  return { status: 'no_order', reason: `no cart could be completed: ${problems.join(' | ')}` };
+  const status = problems.find((p) => p.status === 'access_denied')?.status
+    || problems.find((p) => p.status)?.status || 'no_order';
+  return { status, reason: `no cart could be completed: ${problems.map((p) => p.text).join(' | ')}` };
+}
+
+async function leaveUnchecked(rt, supplier, err) {
+  const failure = { status: err.status, reason: err.message };
+  rt.failed[supplier.id] = failure;
+  rt.audit.append(`supplier.${err.status}`, { supplier: supplier.id, ...failure, evidence: err.evidence });
+  rt.log(`  ${supplier.name}: ${failure.reason}`);
+  await rt.sessions[supplier.id]?.close();
+  delete rt.sessions[supplier.id];
+}
+
+function publishComparison(rt) {
+  const { job, audit, state } = rt;
+  const cmp = compare(job, rt.offers, rt.failed);
+  audit.append('compare.result', {
+    ranked: cmp.ranked,
+    suppliers: cmp.suppliers.map((s) => ({
+      supplier: s.supplier,
+      eligible: s.eligible,
+      status: s.status,
+      reasons: s.reasons,
+      estimate: s.estimate,
+      lines: s.lines.map((l) => ({ item: l.item, title: l.title, pack: l.pack, packs: l.packs, price: l.price, includes_vat: l.includes_vat, gross: l.gross })),
+    })),
+  });
+  state({ phase: 'compare', comparison: cmp.suppliers.map((s) => ({ supplier: s.name, eligible: s.eligible, status: s.status, estimate: s.estimate, reasons: s.reasons })) });
+  return cmp;
 }
 
 async function openSession(rt, supplier) {
@@ -287,7 +329,7 @@ async function openWithRetry(session, url, tries = 3) {
       if (!/HTTP 5\d\d/.test(out)) return out;
       last = new Error(out);
     } catch (err) {
-      if (err instanceof KilledError) throw err;
+      if (err instanceof KilledError || err instanceof SupplierPageError) throw err;
       last = err;
     }
     await new Promise((r) => setTimeout(r, 400 * (i + 1)));

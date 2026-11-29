@@ -124,10 +124,12 @@ talked into misbehaving, the kill switch mid-step, and a cart over budget.
 
 ## What it does not do
 
-- It has only been run against the test shops in this repository. A real shop needs an entry
+- The reorder flow has been verified against the test shops in this repository. A real shop needs an entry
   in the job file, an account, and the request that places an order named as the commit
   request. Real shops have captchas, bot detection and two-factor sign-in that this project
-  does not deal with.
+  does not solve. A locally reproduced HTTP 202 response with
+  `x-amzn-waf-action: challenge` stopped that supplier's run as `access_denied` before any
+  model call. A page with no visible text or controls is reported as `page_unobservable`.
 - It reads pages as visible text. It does not look at images, so a price shown only inside a
   picture is not seen.
 - The comparison assumes one currency and one VAT rate per job.

@@ -38,6 +38,11 @@ The route checks the full origin. Chromium also starts with a DNS resolver rule 
 configured supplier hostnames. Downloads are disabled, service workers are blocked, and
 popups and dialogs are closed or dismissed (`src/browser/session.js`).
 
+A main-document `x-amzn-waf-action: challenge` response stops work for that supplier.
+The audit records the response status, header and origin. In the local HTTP 202 fixture,
+the challenge stopped the supplier before any model call. A snapshot with no visible
+text or controls stops the goal and leaves the supplier unchecked.
+
 **What the model is shown.** `src/browser/snapshot.js` extracts rendered text and control metadata, including accessible names. It filters
 common hiding techniques and records selected hidden text, comments and encoded attributes
 as flags (`flag.hidden_text`, `flag.html_comment`, `flag.encoded_text`). Page text is

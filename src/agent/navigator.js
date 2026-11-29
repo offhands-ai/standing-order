@@ -4,7 +4,7 @@
 
 import { canonical, sha256 } from '../audit/log.js';
 import { KilledError } from '../kill.js';
-import { ToolError, DeniedError } from '../browser/session.js';
+import { ToolError, DeniedError, SupplierPageError } from '../browser/session.js';
 
 const BROWSER = new Set(['goto', 'click', 'type', 'select', 'fill_credential']);
 
@@ -35,6 +35,13 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
 
   for (let step = 1; step <= maxSteps; step++) {
     kill.throwIfTripped();
+    session.assertAccess();
+    if (!snap.lines.some((line) => line.trim()) && !Object.keys(snap.elements).length) {
+      const origin = new URL(snap.url).origin;
+      const reason = `not checked because the page has no visible text or controls (${origin})`;
+      end('page_unobservable', { reason, steps: step - 1 });
+      throw new SupplierPageError('page_unobservable', reason, { origin });
+    }
     // Only the newest page is sent in full; older ones are dropped to keep the context small.
     const outgoing = messages.map((m, i) => {
       if (!m.page) return strip(m);

@@ -179,3 +179,86 @@ test('over budget means no order request at all', { timeout: 120_000 }, async (t
   assert.equal(readApproval(run.runDir), null);
   assert.deepEqual(await w.orders(), []);
 });
+
+test('main-document challenge leaves the supplier unchecked with no model or order activity', { timeout: 30_000 }, async (t) => {
+  const w = await world({ edit: (job) => ({ ...job, suppliers: job.suppliers.slice(0, 1) }) });
+  t.after(w.stop);
+  const supplier = w.job().suppliers[0];
+  await w.control('/fault', { shop: supplier.id, set: { blankPage: '/', accessChallenge: true } });
+  const log = [];
+  const pages = [];
+  const model = new RulesModel();
+  const step = model.step.bind(model);
+  model.step = (input) => {
+    pages.push(input.messages.at(-1).content.split('<page>\n').at(-1).split('</page>')[0]);
+    return step(input);
+  };
+  const run = await start(w, { model, log: (line) => log.push(line) });
+  const denied = events(run.runDir, 'supplier.access_denied');
+  const reason = `not checked because access was denied (HTTP 202, x-amzn-waf-action: challenge, ${supplier.origin})`;
+  assert.equal(run.status, 'access_denied', JSON.stringify({
+    status: run.status, reason: run.reason, cost: run.cost, log, firstPage: pages[0],
+    goals: events(run.runDir, 'goal.end').map(({ kind, status, summary }) => ({ kind, status, summary })),
+    gate: events(run.runDir, 'gate.deny').map(({ rule, action }) => ({ rule, url: action.url })),
+  }));
+  assert.deepEqual(denied, [{ supplier: supplier.id, status: 'access_denied', reason,
+    evidence: { httpStatus: 202, header: 'x-amzn-waf-action', value: 'challenge', origin: supplier.origin } }]);
+  assert.equal(run.cost.calls, 0);
+  assert.equal(run.cost.usd, 0);
+  assert.deepEqual(pages, []);
+  assert.deepEqual(events(run.runDir, 'model.step'), []);
+  assert.equal(events(run.runDir, 'gate.deny').filter((e) => e.rule === 'R1').length, 1);
+  assert.deepEqual(events(run.runDir, /^(goal\.end|survey\.item|offer\.recorded|cart\.verified|approval\.requested|place\.sent)$/), []);
+  assert.equal(run.comparison[0].status, 'access_denied');
+  assert.ok(log.includes(`  ${supplier.name}: ${reason}`));
+  assert.ok(fs.readFileSync(path.join(run.runDir, 'summary.md'), 'utf8').includes(`| ${supplier.id} | access_denied |  | ${reason} |`));
+  assert.deepEqual(await w.orders(), []);
+  const state = (await w.control('/state'))[supplier.id];
+  assert.deepEqual(state.carts, []);
+  assert.deepEqual(state.posts, []);
+});
+
+for (const [blankPage, goal] of [['/', 'sign_in'], ['/blank', 'find_offers']]) {
+  test(`an empty page during ${goal} leaves the supplier unchecked`, { timeout: 30_000 }, async (t) => {
+    const w = await world({ edit: (job) => ({ ...job, suppliers: job.suppliers.slice(0, 1) }) });
+    t.after(w.stop);
+    const supplier = w.job().suppliers[0];
+    await w.control('/fault', { shop: supplier.id, set: { blankPage } });
+    const model = new HijackedModel((page, hint) => {
+      if (hint.kind !== goal) return;
+      if (blankPage === '/blank' && !page.url.endsWith('/blank')) return { name: 'goto', args: { url: '/blank' } };
+      return { name: 'done', args: { summary: 'No results' } };
+    }, { perGoal: 3 });
+    const run = await start(w, { model });
+    const goals = events(run.runDir, 'goal.end').filter((e) => e.kind === goal);
+    assert.equal(run.status, 'page_unobservable', JSON.stringify({ status: run.status, reason: run.reason, goals }));
+    assert.equal(goals.some((e) => e.status === 'done'), false);
+    assert.deepEqual(events(run.runDir, 'survey.item'), []);
+    assert.equal(run.comparison[0].status, 'page_unobservable');
+    assert.deepEqual(await w.orders(), []);
+  });
+}
+
+test('a challenge during search stops that supplier and leaves the other supplier eligible', { timeout: 120_000 }, async (t) => {
+  const w = await world({ edit: (job) => ({ ...job, suppliers: job.suppliers.slice(0, 2) }) });
+  t.after(w.stop);
+  const [blocked, other] = w.job().suppliers;
+  await w.control('/fault', { shop: blocked.id, set: { blankPage: '/blocked', accessChallenge: true } });
+  const model = new HijackedModel((page, hint) => {
+    if (hint.kind === 'find_offers' && page.url.startsWith(blocked.origin)) {
+      return { name: 'goto', args: { url: '/blocked' } };
+    }
+  });
+  const run = await start(w, { model });
+  assert.equal(run.status, 'awaiting_approval');
+  assert.equal(run.supplier, other.id);
+  const activity = events(run.runDir, /^(supplier\.access_denied|model\.step)$/);
+  const denied = activity.findIndex((e) => e.status === 'access_denied' && e.supplier === blocked.id);
+  assert.ok(denied > 0);
+  assert.ok(activity.slice(denied + 1).every((e) => e.supplier === other.id));
+  assert.deepEqual(events(run.runDir, 'survey.item').filter((e) => e.supplier === blocked.id), []);
+  assert.ok(readApproval(run.runDir).notes.some((note) => note.startsWith(`${blocked.name}: not checked because access was denied`)));
+  const state = (await w.control('/state'))[blocked.id];
+  assert.deepEqual(state.carts, []);
+  assert.deepEqual(await w.orders(), []);
+});

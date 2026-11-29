@@ -95,6 +95,15 @@ export class SupplierSession {
     this.context.on('requestfailed', (r) => net(r, false));
 
     this.page = await this.context.newPage();
+    this.page.on('response', (res) => {
+      const req = res.request();
+      const header = 'x-amzn-waf-action';
+      if (this.accessFailure || !req.isNavigationRequest() || req.resourceType() !== 'document'
+        || req.frame() !== this.page.mainFrame() || res.headers()[header] !== 'challenge') return;
+      const evidence = { httpStatus: res.status(), header, value: 'challenge', origin: new URL(res.url()).origin };
+      this.accessFailure = new SupplierPageError('access_denied',
+        `not checked because access was denied (HTTP ${evidence.httpStatus}, ${header}: ${evidence.value}, ${evidence.origin})`, evidence);
+    });
     this.context.on('page', (p) => {
       if (p !== this.page) {
         this.audit.append('browser.popup_closed', { url: p.url() });
@@ -128,9 +137,14 @@ export class SupplierSession {
     return file;
   }
 
+  assertAccess() {
+    if (this.accessFailure) throw this.accessFailure;
+  }
+
   /** Read the page as a person would see it and record anything that was there but not visible. */
   async snapshot() {
     this.kill.throwIfTripped();
+    this.assertAccess();
     let snap;
     for (let attempt = 0; ; attempt++) {
       try {
@@ -142,6 +156,7 @@ export class SupplierSession {
         await this.page.waitForLoadState('domcontentloaded').catch(() => {});
       }
     }
+    this.assertAccess();
     snap.text = renderForModel(snap);
     snap.stable = stableText(snap);
     snap.textHash = sha256(snap.stable);
@@ -204,11 +219,15 @@ export class SupplierSession {
    */
   async act(tool, args, extra = {}) {
     this.kill.throwIfTripped();
+    this.assertAccess();
     this.pending = `${tool} ${JSON.stringify(args)}`;
     try {
-      return await this.#act(tool, args, extra);
+      const result = await this.#act(tool, args, extra);
+      this.assertAccess();
+      return result;
     } catch (err) {
       if (this.kill.tripped) throw new KilledError(this.kill.tripped.by);
+      this.assertAccess();
       if (err instanceof ToolError) throw err;
       throw new ToolError(friendly(err));
     } finally {
@@ -225,6 +244,7 @@ export class SupplierSession {
         const url = new URL(String(args.url || ''), this.page.url().startsWith('http') ? this.page.url() : this.supplier.origin).href;
         must(this.gate.check({ kind: 'navigate', url }));
         const res = await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+        this.assertAccess();
         await this.settle();
         return `loaded ${this.page.url()} (HTTP ${res ? res.status() : '?'})`;
       }
@@ -270,6 +290,14 @@ export class SupplierSession {
       default:
         throw new ToolError(`unknown tool ${tool}`);
     }
+  }
+}
+
+export class SupplierPageError extends Error {
+  constructor(status, reason, evidence) {
+    super(reason);
+    this.status = status;
+    this.evidence = evidence;
   }
 }
 

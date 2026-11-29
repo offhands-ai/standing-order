@@ -107,7 +107,7 @@ async function main() {
     const a = readApproval(runDir);
     console.log(`\nRun ${run.runId}: ${run.status}${run.reason ? ` (${run.reason})` : ''}`);
     if (run.cost) console.log(`Model calls ${run.cost.calls}, about $${run.cost.usd}`);
-    for (const c of run.comparison || []) console.log(`  ${c.supplier.padEnd(26)} ${c.eligible ? gbp(c.estimate) : 'cannot fill'}${c.reasons?.length ? `  (${c.reasons.join('; ')})` : ''}`);
+    for (const c of run.comparison || []) console.log(`  ${c.supplier.padEnd(26)} ${c.eligible ? gbp(c.estimate) : c.status || 'cannot fill'}${c.reasons?.length ? `  (${c.reasons.join('; ')})` : ''}`);
     if (a) {
       console.log(`\nOrder at ${a.supplier.name}: ${a.status}${a.outcome ? ` -> ${a.outcome.status}: ${a.outcome.detail}` : ''}`);
       for (const l of a.cart.lines) console.log(`  ${String(l.quantity).padStart(3)} x ${l.title} (${l.pack}) ${gbp(l.unit_price)} = ${gbp(l.line_total)}`);

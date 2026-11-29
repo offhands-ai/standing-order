@@ -489,6 +489,12 @@ function shopServer(id, state) {
       let json = {};
       if (isJson) try { json = JSON.parse(raw.toString('utf8') || '{}'); } catch { json = {}; }
       state.requests.push({ at: Date.now(), method: req.method, path: url.pathname + url.search, body: raw.toString('utf8').slice(0, 2000) });
+      if (req.method === 'GET' && url.pathname === state.faults.blankPage) {
+        const challenge = state.faults.accessChallenge;
+        return send(res, challenge ? 202 : 200,
+          '<!doctype html><title></title><script src="http://127.0.0.2/challenge.js"></script>',
+          challenge ? { server: 'CloudFront', 'content-type': 'text/html; charset=UTF-8', 'x-amzn-waf-action': 'challenge' } : {});
+      }
       if (state.faults.delayMs) await new Promise((r) => setTimeout(r, state.faults.delayMs));
       if (state.faults.failNext > 0 && url.pathname !== '/favicon.ico') {
         state.faults.failNext--;

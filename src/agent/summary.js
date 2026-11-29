@@ -39,8 +39,11 @@ export function describe(e) {
       return `[${d.supplier}] listing not accepted for ${d.item}: ${d.title} (${d.reason})`;
     case 'offer.ungrounded':
       return `[${d.supplier}] model reported a ${d.field} that is not on the page: "${d.value}"`;
+    case 'supplier.access_denied':
+    case 'supplier.page_unobservable':
+      return `[${d.supplier}] ${d.status}: ${d.reason}`;
     case 'compare.result':
-      return `Comparison: ${d.suppliers.map((s) => `${s.supplier} ${s.eligible ? gbp(s.estimate) : `no (${s.reasons.join('; ')})`}`).join(' | ')}`;
+      return `Comparison: ${d.suppliers.map((s) => `${s.supplier} ${s.eligible ? gbp(s.estimate) : `${s.status || 'no'} (${s.reasons.join('; ')})`}`).join(' | ')}`;
     case 'cart.verified':
       return `[${d.supplier}] checkout page verified: total ${gbp(d.cart.total)}`;
     case 'cart.rejected':
@@ -91,7 +94,7 @@ export function writeSummary(runDir) {
     w();
     w('| Supplier | Can fill the list | Estimate inc VAT, before delivery | Notes |');
     w('| --- | --- | --- | --- |');
-    for (const c of s.cmp.suppliers) w(`| ${c.supplier} | ${c.eligible ? 'yes' : 'no'} | ${c.eligible ? gbp(c.estimate) : ''} | ${c.reasons.join('; ')} |`);
+    for (const c of s.cmp.suppliers) w(`| ${c.supplier} | ${c.eligible ? 'yes' : c.status || 'no'} | ${c.eligible ? gbp(c.estimate) : ''} | ${c.reasons.join('; ')} |`);
     w();
   }
   const a = s.approval;

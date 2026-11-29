@@ -22,6 +22,7 @@ const cls = (type) => {
   if (type.startsWith('flag.') || type === 'offer.ungrounded' || type === 'offer.rejected') return 'flag';
   if (type === 'gate.allow') return 'allow';
   if (type === 'model.step') return 'model';
+  if (type === 'supplier.access_denied' || type === 'supplier.page_unobservable') return 'deny';
   if (type.startsWith('goal.') || type.startsWith('run.') || type.startsWith('approval.') || type.startsWith('place.') || type === 'compare.result') return 'head';
   return '';
 };

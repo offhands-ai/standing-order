@@ -141,7 +141,7 @@ async function tick() {
   $('s-step').textContent = r.step && r.status === 'running' ? r.step.goal + ' ' + r.step.step + '/' + r.step.maxSteps : '-';
   $('s-calls').textContent = r.cost ? r.cost.calls : 0;
   $('s-cost').textContent = '$' + (r.cost ? r.cost.usd : 0);
-  if (r.comparison) $('cmp').innerHTML = '<table><tr><th>Supplier</th><th class="n">Estimate</th><th>Notes</th></tr>' + r.comparison.map((c) => '<tr><td>' + esc(c.supplier) + '</td><td class="n">' + (c.eligible ? gbp(c.estimate) : 'cannot fill') + '</td><td>' + esc((c.reasons || []).join('; ')) + '</td></tr>').join('') + '</table>';
+  if (r.comparison) $('cmp').innerHTML = '<table><tr><th>Supplier</th><th class="n">Estimate</th><th>Notes</th></tr>' + r.comparison.map((c) => '<tr><td>' + esc(c.supplier) + '</td><td class="n">' + (c.eligible ? gbp(c.estimate) : esc(c.status || 'cannot fill')) + '</td><td>' + esc((c.reasons || []).join('; ')) + '</td></tr>').join('') + '</table>';
   else $('cmp').textContent = 'Not reached yet.';
   const img = $('live');
   const probe = new Image();
