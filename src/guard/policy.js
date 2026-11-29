@@ -121,8 +121,8 @@ export function decide(action, ctx) {
     case 'submit': {
       const el = action.element;
       if (el.disabled) return deny('C1', 'the page has disabled this control');
-      if (el.hasDecline && /^(?:accept|allow)(?: all| optional cookies)$/i.test(el.name)) {
-        return deny('C4', 'this modal offers a choice to decline optional consent');
+      if (el.declineRef && /^(?:accept|allow)(?: all| optional cookies)$/i.test(el.name)) {
+        return deny('C4', `use ${el.declineRef} to decline optional consent in this modal`);
       }
       if (el.href && originOf(el.href) !== supplier.origin && !/^(javascript|about):/.test(el.href)) {
         return deny('C2', `the link leaves this supplier's site (${originOf(el.href) || el.href})`);

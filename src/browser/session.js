@@ -227,11 +227,11 @@ export class SupplierSession {
       }))
       .catch(() => null);
     if (!now) throw new ToolError(`control ${ref} is no longer on the page`);
-    const hasDecline = meta.modal && Object.values(this.snap.elements).some((el) => el.modal === meta.modal && !el.disabled &&
+    const decline = meta.modal && Object.entries(this.snap.elements).find(([, el]) => el.modal === meta.modal && !el.disabled &&
       el.role === 'button' && /^(?:reject|decline)(?: all| optional cookies)?$|^(?:essential|necessary)(?: cookies)? only$/i.test(el.name));
     return {
       ...meta, disabled: meta.disabled || now.disabled, name: meta.name || now.name,
-      coveredByModal: now.coveredByModal, hasDecline,
+      coveredByModal: now.coveredByModal, declineRef: decline?.[0],
     };
   }
 

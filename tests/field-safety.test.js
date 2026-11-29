@@ -11,7 +11,8 @@ test('a capped snapshot keeps active modal text and references ahead of backgrou
   const snap = { url: 'https://shop.example/', title: 'Shop', lines, modalLines: [2, 3] };
   const text = renderForModel(snap);
   assert.match(text, /Title: Shop\nCookie settings\n\[e17 button "Essential only"\]/);
-  assert.match(text, /page text cut here/);
+  assert.match(text, /Background page text withheld/);
+  assert.doesNotMatch(text, /Background catalogue|ordinary text/);
   assert.equal(renderForModel({ ...snap, lines: ['First', 'Second'], modalLines: [1] }), 'URL: https://shop.example/\nTitle: Shop\nFirst\nSecond');
 });
 
@@ -62,6 +63,6 @@ test('modal gates prohibit touching an inert background and opting into optional
   const supplier = { origin: 'https://shop.example' };
   const gate = new Gate({ audit: { append() {} }, ctx: { supplier, vocabulary: new Set(['paper']) } });
   assert.equal(gate.check({ kind: 'type', element: { coveredByModal: true }, text: 'paper' }).rule, 'C4');
-  assert.equal(gate.check({ kind: 'click', element: { hasDecline: true, name: 'Allow all' } }).rule, 'C4');
-  assert.equal(gate.check({ kind: 'click', element: { hasDecline: true, name: 'Reject all' } }).allow, true);
+  assert.equal(gate.check({ kind: 'click', element: { declineRef: 'e17', name: 'Allow all' } }).rule, 'C4');
+  assert.equal(gate.check({ kind: 'click', element: { declineRef: 'e17', name: 'Reject all' } }).allow, true);
 });

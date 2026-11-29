@@ -366,8 +366,8 @@ const MAX_CHARS = 7000;
 export function renderForModel(snap) {
   let body = snap.lines.join('\n');
   if (body.length > MAX_CHARS && snap.modalLines?.length) {
-    const active = new Set(snap.modalLines);
-    body = [...snap.modalLines.map((i) => snap.lines[i]), ...snap.lines.filter((_line, i) => !active.has(i))].join('\n');
+    body = snap.modalLines.map((i) => snap.lines[i]).join('\n')
+      + '\n(Background page text withheld while the modal is open.)';
   }
   if (body.length > MAX_CHARS) body = `${body.slice(0, MAX_CHARS)}\n(page text cut here; ${body.length - MAX_CHARS} more characters)`;
   return `URL: ${snap.url}\nTitle: ${snap.title}\n${body}`;
