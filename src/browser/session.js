@@ -54,7 +54,7 @@ export class SupplierSession {
       serviceWorkers: 'block',
       viewport: { width: 1180, height: 820 },
       locale: 'en-GB',
-      recordVideo: this.videoDir ? { dir: this.videoDir, size: { width: 1180, height: 820 } } : undefined,
+      recordVideo: this.videoDir ? { dir: this.videoDir, size: { width: 1280, height: 900 } } : undefined,
     });
     this.context.setDefaultTimeout(ACTION_TIMEOUT);
     this.context.setDefaultNavigationTimeout(NAV_TIMEOUT);
