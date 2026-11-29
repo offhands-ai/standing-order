@@ -93,7 +93,7 @@ test('visible combo boxes and options have clickable references and inherit disa
     <div role="combobox" aria-label="Choose account" aria-expanded="true"><input></div>
     <div role="listbox"><div role="option">Practice account</div></div>
     <div><span>Choose password</span><div><input aria-autocomplete="list"></div></div>
-    <div role="listbox" aria-disabled="true"><div id="list-option-0">Disabled option</div></div>
+    <div role="listbox" aria-disabled="true"><div id="list-option-0-0">Disabled option</div></div>
   `);
   const { elements } = await page.evaluate(collect);
   const controls = Object.values(elements);
@@ -101,4 +101,19 @@ test('visible combo boxes and options have clickable references and inherit disa
   assert.equal(controls.find((el) => el.name === 'Practice account').role, 'option');
   assert.equal(controls.find((el) => el.name === 'Choose password').role, 'combobox');
   assert.equal(controls.find((el) => el.name === 'Disabled option').disabled, true);
+});
+
+
+test('cart readback ignores a crossed-out original price around nested text', async (t) => {
+  const { readBrowserCart } = await import('../src/agent/cart-readback.js');
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`
+    <h1>My Cart (1)</h1>
+    <article><h2>Blue pen</h2><span>₹50</span><span style="text-decoration:line-through"><span>₹80</span></span>
+    <div>1</div><button>Remove</button></article>
+  `);
+  const snap = await page.evaluate(collect);
+  assert.equal(readBrowserCart(snap, [{ title: 'Blue pen', pack: 'each', packs: 1, price: 5000 }], 'INR').verified, true);
 });

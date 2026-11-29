@@ -110,7 +110,7 @@ export function collect() {
     else if (choiceTriggers.has(el)) role = 'combobox';
     else if (type !== 'password' && (['combobox', 'listbox', 'option'].includes(roleAttr) ||
       (tag === 'input' && el.getAttribute('aria-autocomplete') === 'list'))) role = roleAttr || 'combobox';
-    else if (el.parentElement && /(?:^|-)option-\d+$/.test(el.id) && !el.matches('input,textarea,select')) role = 'option';
+    else if (el.parentElement && /(?:^|-)option(?:-\d+)+$/.test(el.id) && !el.matches('input,textarea,select')) role = 'option';
     else if (tag === 'input' && type !== 'hidden') role = type === 'password' ? 'password' : type === 'number' ? 'number' : 'textbox';
     else if (tag === 'textarea') role = 'textarea';
     else if (tag === 'select') role = 'select';
@@ -257,9 +257,10 @@ export function collect() {
   }
 
   // Cart evidence stays separate from the model transcript.
-  const visible = (el) => {
+  const visible = (el, prices = false) => {
     for (let parent = el; parent; parent = parent.parentElement) {
-      if (hiddenReason(parent, getComputedStyle(parent))) return false;
+      const style = getComputedStyle(parent);
+      if (hiddenReason(parent, style) || (prices && style.textDecorationLine.includes('line-through'))) return false;
     }
     return true;
   };
@@ -269,8 +270,7 @@ export function collect() {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     for (let node = root; node; node = walker.nextNode()) {
       const el = node.nodeType === 1 ? node : node.parentElement;
-      if (el.closest('del,s,strike,script,style,template') || !visible(el)) continue;
-      if (getComputedStyle(el).textDecorationLine.includes('line-through')) continue;
+      if (el.closest('del,s,strike,script,style,template') || !visible(el, true)) continue;
       const value = node.nodeType === 3 && !unreadableColour(el, getComputedStyle(el)) ? clean(node.nodeValue)
         : el.matches('input[type=number], input[aria-label^=Quantity i]') ? clean(el.value) : '';
       if (/^\d[\d,.]*$/.test(value) && /^(?:\p{Sc}|[A-Z]{3}|Rs\.?)$/u.test(values.at(-1) || '')) {
