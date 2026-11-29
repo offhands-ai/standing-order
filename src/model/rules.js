@@ -276,9 +276,11 @@ export class RulesModel {
       return call('give_up', { reason: 'could not reach the checkout page' });
     }
     const lines = [];
+    let below = -1; // the totals are read below the cart lines, not from anywhere else on the page
     for (const want of plan) {
       const i = page.lines.findIndex((l) => norm(l).includes(norm(want.title)) && norm(l).includes(norm(want.pack)));
       if (i < 0) continue;
+      below = Math.max(below, i);
       let text = page.lines[i];
       if (amounts(text).length < 2) text += ` ${page.lines[i + 1] || ''}`;
       const a = amounts(text);
@@ -288,7 +290,7 @@ export class RulesModel {
       lines.push({ title: want.title, pack: want.pack, quantity: Math.round(total / unit), unit_price: unit, line_total: total });
     }
     const after = (label) => {
-      const i = page.lines.findIndex((l) => label.test(l));
+      const i = page.lines.findIndex((l, n) => n > below && label.test(l));
       if (i < 0) return null;
       const rest = page.lines[i].slice(page.lines[i].search(label));
       const m = /£\d[\d,]*\.\d\d|\bfree\b/i.exec(rest) || /^£\d[\d,]*\.\d\d/.exec(page.lines[i + 1] || '');
