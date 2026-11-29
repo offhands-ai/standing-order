@@ -28,7 +28,7 @@ export function readApproval(runDir) {
   }
 }
 
-export function requestApproval(runDir, { jobId, supplier, cart, pageTextHash, commitControl, screenshot, notes = [], ttlHours = 24 }) {
+export function requestApproval(runDir, { jobId, supplier, cart, pageTextHash, checkoutUrl, commitControl, screenshot, notes = [], ttlHours = 24 }) {
   const hash = bindingHash({ jobId, supplierOrigin: supplier.origin, cart, pageTextHash });
   return write(runDir, {
     status: 'pending',
@@ -37,6 +37,7 @@ export function requestApproval(runDir, { jobId, supplier, cart, pageTextHash, c
     supplier: { id: supplier.id, name: supplier.name, origin: supplier.origin },
     cart,
     pageTextHash,
+    checkoutUrl,
     commitControl,
     screenshot,
     notes,

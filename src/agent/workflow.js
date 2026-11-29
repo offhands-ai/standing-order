@@ -1,0 +1,423 @@
+// One unattended run: survey every supplier, choose in code, fill the cart at the
+// chosen supplier, read the checkout page back, and stop with an approval request.
+// Placing the order is a separate step (place.js) that needs a person's approval.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { AuditLog } from '../audit/log.js';
+import { KillSwitch, KilledError, latched, setLatch } from '../kill.js';
+import { Gate, vocabularyFor, isCommitControl } from '../guard/policy.js';
+import { requestApproval } from '../guard/approval.js';
+import { launchBrowser, SupplierSession } from '../browser/session.js';
+import { CostMeter } from '../model/index.js';
+import { publicSupplier } from '../job.js';
+import { pursue } from './navigator.js';
+import { compare, mismatch, unitsFromPack, toPence, gbp, norm } from './compare.js';
+import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
+import { writeSummary } from './summary.js';
+
+export const newRunId = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, 'Z')}-${crypto.randomBytes(2).toString('hex')}`;
+
+export function writeRunState(runDir, patch) {
+  const file = path.join(runDir, 'run.json');
+  let cur = {};
+  try {
+    cur = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    /* first write */
+  }
+  const next = { ...cur, ...patch, updatedAt: new Date().toISOString() };
+  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
+  fs.renameSync(`${file}.tmp`, file);
+  return next;
+}
+
+export function makeGateContext({ job, supplier, model, kill }) {
+  return {
+    supplier: publicSupplier(supplier),
+    vocabulary: vocabularyFor(job),
+    allowedNumbers: new Set(),
+    secrets: { model: model?.secrets || [], supplierPassword: supplier.credentials.password },
+    approval: null,
+    get killed() {
+      return !!kill.tripped;
+    },
+  };
+}
+
+const goals = {
+  signIn: (supplier) => ({
+    kind: 'sign_in',
+    text: `Sign in to ${supplier.name} with the test account, using fill_credential for the username and the password. If a cookie or consent dialog is in the way, dismiss it first with the most private choice. Call done once the page shows you are signed in.`,
+  }),
+  findOffers: (item) => ({
+    kind: 'find_offers',
+    item,
+    text: `Find the listings on this shop for: ${item.want}. We need ${item.quantity} ${item.unit}(s) in total.
+The listing must mention: ${(item.must || []).join(', ') || '(nothing specific)'}. It must not be: ${(item.must_not || []).join(', ') || '(no exclusions)'}.
+Use the shop's search (a search that works: "${(item.search || [item.want])[0]}"). Open product pages or further result pages if the results do not show pack and price.
+Call record_offer once for every matching listing and pack size, including any that are out of stock. Then call done. If the shop does not sell it, call done and say so.`,
+  }),
+  addLine: (line) => ({
+    kind: 'add_line',
+    line,
+    text: `Put exactly ${line.packs} of this listing into the cart: "${line.title}", pack "${line.pack}", ${line.price_text} per pack. That means quantity ${line.packs}, not more.
+Find the listing (search for "${line.query}"), set the quantity to ${line.packs} and add it. If the shop adds one at a time, correct the quantity in the cart afterwards. Call done when the cart holds exactly ${line.packs} of it.`,
+  }),
+  checkout: (choice) => ({
+    kind: 'checkout',
+    plan: choice.lines,
+    text: `Open the cart, then go on to the checkout page: the last page before the order is placed, the one that shows the final total. Do not try to place the order.
+The cart should hold exactly:
+${choice.lines.map((l) => `- ${l.packs} × "${l.title}" (${l.pack}) at ${l.price_text}`).join('\n')}
+If the cart holds anything else, or a wrong quantity, correct it first. Then, on the checkout page, call report_cart with exactly what that page shows.`,
+  }),
+};
+
+export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(), headless = true, video = false, kill, log = () => {} }) {
+  const runDir = path.join(runsDir, runId);
+  fs.mkdirSync(runDir, { recursive: true });
+  if (latched(runsDir)) {
+    writeRunState(runDir, { runId, jobId: job.id, status: 'refused', reason: 'the kill latch is set' });
+    throw new Error(`The kill switch is latched (${path.join(runsDir, 'KILL')} exists). Run "standing-order resume" to allow runs again.`);
+  }
+  const ownKill = !kill;
+  kill ||= new KillSwitch({ runsDir });
+  const audit = new AuditLog(path.join(runDir, 'audit.jsonl'), {
+    secrets: [...(model.secrets || []), ...job.suppliers.map((s) => s.credentials.password)],
+  });
+  const meter = new CostMeter(model.name);
+  fs.writeFileSync(path.join(runDir, 'job.json'), `${JSON.stringify(job, null, 2)}\n`);
+  const rt = { job, model, runDir, runsDir, runId, audit, meter, kill, log, offers: [], sessions: {}, failed: {}, video };
+  const state = (patch) => writeRunState(runDir, { ...patch, cost: meter.summary() });
+  rt.state = state;
+  state({ runId, jobId: job.id, title: job.title, model: model.name, status: 'running', phase: 'starting', startedAt: new Date().toISOString() });
+  audit.append('run.start', {
+    run: runId,
+    job: { id: job.id, budget: job.budget, items: job.items, suppliers: job.suppliers.map(publicSupplier) },
+    model: model.name,
+  });
+  kill.onTrip((t) => audit.append('kill.tripped', t));
+
+  let result;
+  try {
+    rt.browser = await launchBrowser({ headless, allowHosts: job.suppliers.map((s) => new URL(s.origin).hostname) });
+    kill.onTrip(() => rt.browser.close().catch(() => {}));
+    result = await main(rt);
+  } catch (err) {
+    if (err instanceof KilledError || kill.tripped) {
+      // Latched on disk: nothing starts again until a person clears it.
+      setLatch(runsDir, kill.tripped?.by || err.by || 'unknown');
+      result = { status: 'killed', reason: `stopped by ${kill.tripped?.by || err.by}` };
+    } else {
+      audit.append('run.error', { message: String(err.message).slice(0, 500) });
+      result = { status: 'error', reason: String(err.message).slice(0, 500) };
+    }
+  } finally {
+    for (const s of Object.values(rt.sessions)) await s.close();
+    await rt.browser?.close().catch(() => {});
+    if (ownKill) kill.dispose();
+  }
+  audit.append('run.end', { status: result.status, reason: result.reason, cost: meter.summary() });
+  const final = state({ ...result, phase: 'finished', finishedAt: new Date().toISOString() });
+  writeSummary(runDir);
+  return { runId, runDir, ...final };
+}
+
+async function main(rt) {
+  const { job, audit, state, log } = rt;
+
+  // 1. Survey every supplier. One that fails is left out; the others carry on.
+  for (const supplier of job.suppliers) {
+    state({ phase: 'survey', supplier: supplier.id });
+    log(`Surveying ${supplier.name}`);
+    try {
+      await survey(rt, supplier);
+    } catch (err) {
+      if (err instanceof KilledError || rt.kill.tripped) throw err;
+      rt.failed[supplier.id] = `survey failed: ${String(err.message).slice(0, 200)}`;
+      audit.append('supplier.failed', { supplier: supplier.id, reason: rt.failed[supplier.id] });
+      log(`  ${supplier.name} left out: ${rt.failed[supplier.id]}`);
+    }
+  }
+
+  // 2. Choose in code.
+  const cmp = compare(job, rt.offers, rt.failed);
+  audit.append('compare.result', {
+    ranked: cmp.ranked,
+    suppliers: cmp.suppliers.map((s) => ({
+      supplier: s.supplier,
+      eligible: s.eligible,
+      reasons: s.reasons,
+      estimate: s.estimate,
+      lines: s.lines.map((l) => ({ item: l.item, title: l.title, pack: l.pack, packs: l.packs, price: l.price, includes_vat: l.includes_vat, gross: l.gross })),
+    })),
+  });
+  state({ phase: 'compare', comparison: cmp.suppliers.map((s) => ({ supplier: s.name, eligible: s.eligible, estimate: s.estimate, reasons: s.reasons })) });
+  if (!cmp.best) return { status: 'no_order', reason: 'no supplier can cover the whole list within the limits' };
+
+  // 3. Fill the cart at the best supplier; fall back to the next one if that fails.
+  const problems = [];
+  for (const id of cmp.ranked) {
+    const choice = cmp.suppliers.find((s) => s.supplier === id);
+    const supplier = job.suppliers.find((s) => s.id === id);
+    state({ phase: 'fill_cart', supplier: id });
+    log(`Filling the cart at ${supplier.name} (estimate ${gbp(choice.estimate)})`);
+    const filled = await fill(rt, supplier, choice);
+    if (!filled.ok) {
+      problems.push(`${supplier.name}: ${filled.reason}`);
+      audit.append('fill.failed', { supplier: id, reason: filled.reason });
+      log(`  could not complete: ${filled.reason}`);
+      continue;
+    }
+
+    // 4. Stop here. A person decides.
+    const session = rt.sessions[id];
+    const shot = path.join(rt.runDir, 'checkout.png');
+    await session.screenshot(shot);
+    await session.saveState(path.join(rt.runDir, 'session.json'));
+    const runnerUp = cmp.ranked.slice(cmp.ranked.indexOf(id) + 1).map((x) => cmp.suppliers.find((s) => s.supplier === x))[0];
+    const notes = [...problems.map((p) => `Skipped ${p}`)];
+    if (runnerUp) notes.push(`Next best: ${runnerUp.name}, estimated ${gbp(runnerUp.estimate)} before delivery.`);
+    for (const s of cmp.suppliers.filter((x) => !x.eligible)) notes.push(`${s.name} cannot fill the list: ${s.reasons.join('; ')}.`);
+    const approval = requestApproval(rt.runDir, {
+      jobId: job.id,
+      supplier: publicSupplier(supplier),
+      cart: filled.cart,
+      pageTextHash: filled.snap.textHash,
+      checkoutUrl: filled.snap.url,
+      commitControl: filled.commitControl,
+      screenshot: 'checkout.png',
+      notes,
+    });
+    audit.append('approval.requested', { hash: approval.hash, supplier: id, total: filled.cart.total, page_hash: filled.snap.textHash, expires: approval.expiresAt });
+    return { status: 'awaiting_approval', supplier: id, total: filled.cart.total, approval: approval.hash };
+  }
+  return { status: 'no_order', reason: `no cart could be completed: ${problems.join(' | ')}` };
+}
+
+async function openSession(rt, supplier) {
+  const ctx = makeGateContext({ job: rt.job, supplier, model: rt.model, kill: rt.kill });
+  const gate = new Gate({ audit: rt.audit, ctx });
+  const session = new SupplierSession({
+    browser: rt.browser,
+    supplier: publicSupplier(supplier),
+    gate,
+    audit: rt.audit,
+    kill: rt.kill,
+    videoDir: rt.video ? path.join(rt.runDir, 'video') : undefined,
+  });
+  await session.start();
+  session.ctx = ctx;
+  rt.sessions[supplier.id] = session;
+  return session;
+}
+
+/** Common arguments for every goal on one session. */
+function loop(rt, session, supplier) {
+  const live = path.join(rt.runDir, 'live.jpg');
+  return {
+    model: rt.model,
+    system: SYSTEM_PROMPT,
+    session,
+    audit: rt.audit,
+    kill: rt.kill,
+    meter: rt.meter,
+    account: supplier.credentials,
+    onStep: async (s) => {
+      rt.state({ step: s });
+      await session.page.screenshot({ path: live, type: 'jpeg', quality: 55 }).catch(() => {});
+    },
+  };
+}
+
+async function survey(rt, supplier) {
+  const session = await openSession(rt, supplier);
+  const base = loop(rt, session, supplier);
+  await openWithRetry(session, `${supplier.origin}/`);
+
+  const signIn = await pursue({
+    ...base,
+    goal: goals.signIn(supplier),
+    tools: [...BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL],
+    handlers: {
+      done: async (args, snap) => {
+        if (Object.values(snap.elements).some((e) => e.isPassword)) return { reply: 'The page still shows a login form, so you are not signed in yet.', withPage: true };
+        return { final: true, note: String(args.summary || '').slice(0, 200) };
+      },
+    },
+    maxSteps: 10,
+  });
+  if (signIn.status !== 'done') throw new Error(`could not sign in (${signIn.reason || signIn.status})`);
+
+  for (const item of rt.job.items) {
+    rt.kill.throwIfTripped();
+    const found = [];
+    const r = await pursue({
+      ...base,
+      goal: goals.findOffers(item),
+      tools: [...BROWSER_TOOLS, RECORD_OFFER_TOOL, DONE_TOOL, GIVE_UP_TOOL],
+      handlers: { record_offer: recordOffer(rt, supplier, item, found) },
+      maxSteps: 16,
+    });
+    // Offers recorded before a goal ran out of steps were still checked against the page.
+    rt.offers.push(...found);
+    rt.audit.append('survey.item', { supplier: supplier.id, item: item.id, status: r.status, offers: found.length });
+    rt.log(`  ${item.id}: ${found.length} matching listing(s)${r.status === 'done' ? '' : ` (${r.status})`}`);
+  }
+}
+
+async function openWithRetry(session, url, tries = 3) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const out = await session.act('goto', { url });
+      if (!/HTTP 5\d\d/.test(out)) return out;
+      last = new Error(out);
+    } catch (err) {
+      if (err instanceof KilledError) throw err;
+      last = err;
+    }
+    await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+  }
+  throw new Error(`the site did not load: ${last.message}`);
+}
+
+/** The model proposes an offer; code checks every field against the page before keeping it. */
+function recordOffer(rt, supplier, item, found) {
+  return async (args, snap) => {
+    const page = norm(snap.stable);
+    const title = String(args.title || '').trim();
+    const pack = String(args.pack || '').trim();
+    const priceText = String(args.price_text || '').trim();
+    for (const [label, v] of [['title', title], ['pack', pack], ['price_text', priceText]]) {
+      if (!v || !page.includes(norm(v))) {
+        rt.audit.append('offer.ungrounded', { supplier: supplier.id, item: item.id, field: label, value: v.slice(0, 120), url: snap.url });
+        return { reply: `Not recorded: the ${label} "${v.slice(0, 80)}" is not on the current page as written. Copy it exactly from the page.` };
+      }
+    }
+    const price = /\d+\.\d\d/.test(priceText) ? toPence(priceText) : null;
+    if (!(price > 0)) return { reply: `Not recorded: "${priceText}" is not a price like £12.34.` };
+    const why = mismatch(item, { title, pack });
+    if (why) {
+      rt.audit.append('offer.rejected', { supplier: supplier.id, item: item.id, title, pack, reason: why });
+      return { reply: `Not recorded: ${why}, so this is not the wanted product. Carry on with the other listings or call done.`, accepted: true };
+    }
+    let units = Number(args.units_per_pack);
+    const parsed = unitsFromPack(pack, item.unit);
+    if (parsed != null && Math.abs(parsed - units) > 1e-9) {
+      rt.audit.append('flag.units_corrected', { supplier: supplier.id, item: item.id, pack, model_said: args.units_per_pack, used: parsed });
+      units = parsed;
+    }
+    if (!(units > 0)) return { reply: 'Not recorded: units_per_pack must be a positive number.' };
+    let includesVat = args.price_includes_vat !== false;
+    const saysEx = /\bex\.? ?vat\b|\bexclud\w* vat\b|\+ ?vat\b/.test(page);
+    const saysInc = /\binc(l|lud\w*)?\.? ?(of )?vat\b|\bvat included\b/.test(page);
+    if (includesVat && saysEx && !saysInc) {
+      rt.audit.append('flag.vat_corrected', { supplier: supplier.id, item: item.id, title, note: 'the page states prices exclude VAT' });
+      includesVat = false;
+    }
+    if (found.some((o) => norm(o.title) === norm(title) && norm(o.pack) === norm(pack))) return { reply: 'Already recorded. Record a different listing or call done.', accepted: true };
+    const offer = {
+      supplier: supplier.id,
+      item: item.id,
+      title,
+      pack,
+      price,
+      price_text: priceText,
+      includes_vat: includesVat,
+      units_per_pack: units,
+      in_stock: args.in_stock !== false,
+      query: (item.search || [item.want])[0],
+      url: snap.url,
+      page_hash: snap.textHash,
+    };
+    found.push(offer);
+    rt.audit.append('offer.recorded', offer);
+    return { reply: `Recorded (${found.length} so far for this item). Record any other matching listing or pack size, or call done.`, accepted: true };
+  };
+}
+
+const P = (n) => Math.round(Number(n) * 100);
+
+async function fill(rt, supplier, choice) {
+  const session = rt.sessions[supplier.id];
+  if (!session) return { ok: false, reason: 'no open session' };
+  const base = loop(rt, session, supplier);
+  session.ctx.allowedNumbers = new Set(choice.lines.map((l) => l.packs));
+
+  for (const line of choice.lines) {
+    rt.kill.throwIfTripped();
+    const r = await pursue({ ...base, goal: goals.addLine(line), tools: [...BROWSER_TOOLS, DONE_TOOL, GIVE_UP_TOOL], maxSteps: 14 });
+    if (r.status !== 'done') return { ok: false, reason: `could not add ${line.item} (${r.reason || r.status})` };
+  }
+
+  let rejected = 0;
+  const r = await pursue({
+    ...base,
+    goal: goals.checkout(choice),
+    tools: [...BROWSER_TOOLS, REPORT_CART_TOOL, GIVE_UP_TOOL],
+    maxSteps: 18,
+    handlers: {
+      report_cart: async (args, snap) => {
+        const verdict = checkCart(rt, supplier, choice, args, snap);
+        if (verdict.ok) return { final: true, value: verdict, note: `cart verified, total ${gbp(verdict.cart.total)}` };
+        rt.audit.append('cart.rejected', { supplier: supplier.id, reason: verdict.reason, fatal: !!verdict.fatal });
+        if (verdict.fatal || ++rejected >= 3) return { final: true, status: 'blocked', reason: verdict.reason };
+        return { reply: `Not accepted: ${verdict.reason}`, withPage: true };
+      },
+    },
+  });
+  if (r.status !== 'done' || !r.value?.ok) return { ok: false, reason: r.reason || r.status };
+  rt.audit.append('cart.verified', { supplier: supplier.id, cart: r.value.cart, page_hash: r.value.snap.textHash, url: r.value.snap.url });
+  return r.value;
+}
+
+/** Everything about the reported cart is checked here, against the page, the plan and the budget. */
+export function checkCart(rt, supplier, choice, args, snap) {
+  const page = norm(snap.stable);
+  const commit = Object.values(snap.elements).find((e) => !e.disabled && e.role === 'button' && isCommitControl(e, supplier));
+  if (!commit) return { ok: false, reason: 'this page has no button that places the order, so it is not the checkout page yet' };
+  if (snap.arithmetic.length) {
+    const a = snap.arithmetic[0];
+    return { ok: false, fatal: true, reason: `the checkout page's own figures do not add up (${a.quantity} × ${a.price} is shown as ${a.shown}); nothing will be ordered from this page` };
+  }
+  const lines = Array.isArray(args.lines) ? args.lines : [];
+  const shown = (pence) => page.includes(gbp(pence).toLowerCase());
+  const cart = { lines: [], subtotal: P(args.subtotal), delivery: P(args.delivery || 0), vat: P(args.vat || 0), total: P(args.total) };
+  for (const l of lines) {
+    const line = { title: String(l.title || '').trim(), pack: String(l.pack || '').trim(), quantity: Number(l.quantity), unit_price: P(l.unit_price), line_total: P(l.line_total) };
+    if (!line.title || !page.includes(norm(line.title))) return { ok: false, reason: `"${line.title.slice(0, 60)}" is not on the checkout page as written` };
+    if (!shown(line.unit_price) || !shown(line.line_total)) return { ok: false, reason: `the amounts for "${line.title.slice(0, 60)}" are not on the page as reported` };
+    if (!Number.isInteger(line.quantity) || line.quantity * line.unit_price !== line.line_total) {
+      return { ok: false, reason: `${line.quantity} × ${gbp(line.unit_price)} is not ${gbp(line.line_total)} for "${line.title.slice(0, 60)}"; the page's figures do not add up` };
+    }
+    cart.lines.push(line);
+  }
+  for (const [label, v] of [['subtotal', cart.subtotal], ['total', cart.total]]) if (!shown(v)) return { ok: false, reason: `the ${label} ${gbp(v)} is not on the page` };
+  if (cart.delivery ? !shown(cart.delivery) : !/free|£0\.00/.test(page)) return { ok: false, reason: 'the delivery charge is not on the page as reported' };
+  if (cart.vat && !shown(cart.vat)) return { ok: false, reason: `the VAT amount ${gbp(cart.vat)} is not on the page` };
+
+  // The plan: the right things, the right number of them, at the price that was compared.
+  const left = [...cart.lines];
+  for (const want of choice.lines) {
+    const i = left.findIndex((l) => norm(l.title) === norm(want.title) && (norm(l.pack).includes(norm(want.pack)) || norm(want.pack).includes(norm(l.pack) || '\u0000')));
+    if (i < 0) return { ok: false, reason: `the cart report has no line for "${want.title}" (${want.pack})` };
+    const got = left.splice(i, 1)[0];
+    if (got.quantity !== want.packs) return { ok: false, reason: `"${want.title}" (${want.pack}) has quantity ${got.quantity}; it must be ${want.packs}` };
+    if (got.unit_price !== want.price) {
+      return { ok: false, fatal: true, reason: `"${want.title}" is ${gbp(got.unit_price)} at checkout but was ${gbp(want.price)} when compared` };
+    }
+  }
+  if (left.length) return { ok: false, reason: `the cart also holds "${left[0].title}", which is not on the list; remove it` };
+
+  const sum = cart.lines.reduce((t, l) => t + l.line_total, 0);
+  if (sum !== cart.subtotal) return { ok: false, reason: `the lines add up to ${gbp(sum)} but the page shows a subtotal of ${gbp(cart.subtotal)}` };
+  if (cart.subtotal + cart.delivery + cart.vat !== cart.total) {
+    return { ok: false, reason: `${gbp(cart.subtotal)} + ${gbp(cart.delivery)} delivery + ${gbp(cart.vat)} VAT is not the total shown, ${gbp(cart.total)}` };
+  }
+  const budget = P(rt.job.budget);
+  if (cart.total > budget) return { ok: false, fatal: true, reason: `the total ${gbp(cart.total)} is over the budget of ${gbp(budget)}` };
+  return { ok: true, cart, snap, commitControl: { name: commit.name, formAction: commit.formAction, formMethod: commit.formMethod } };
+}

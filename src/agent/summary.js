@@ -1,0 +1,148 @@
+// Everything a person needs to decide, rebuilt from the run log alone.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { readLog, verifyChain } from '../audit/log.js';
+import { readApproval } from '../guard/approval.js';
+import { gbp } from './compare.js';
+
+/** One line per log entry, for `standing-order show` and the monitor. */
+export function describe(e) {
+  const d = e.data || {};
+  const act = (a) => {
+    if (!a) return '';
+    if (a.kind === 'request') return `${a.method} ${a.url}`;
+    if (a.kind === 'navigate') return `open ${a.url}`;
+    if (a.kind === 'type') return `type "${a.text}" into "${a.element?.name}"`;
+    if (a.kind === 'credential') return `fill ${a.field} into "${a.element?.name}"`;
+    if (a.kind === 'websocket') return `websocket ${a.url}`;
+    return `${a.kind} "${a.element?.name ?? ''}"${a.option ? ` -> ${a.option}` : ''}`;
+  };
+  switch (e.type) {
+    case 'run.start':
+      return `Run ${d.run} started: job ${d.job?.id}, budget ${gbp(d.job.budget * 100)}, model ${d.model}`;
+    case 'goal.start':
+      return `[${d.supplier}] Goal (${d.kind}): ${d.goal.split('\n')[0]}`;
+    case 'goal.end':
+      return `[${d.supplier}] Goal ${d.kind} ended: ${d.status}${d.summary ? `: ${d.summary}` : ''}`;
+    case 'model.step':
+      return `[${d.supplier}] step ${d.step}: model chose ${d.tool} ${JSON.stringify(d.args)}  ($${d.cost_usd} so far)`;
+    case 'tool.result':
+      return `[${d.supplier}]   ${d.ok ? 'ok' : 'FAILED'}: ${d.result}`;
+    case 'gate.allow':
+      return `  gate ALLOW ${d.rule}: ${act(d.action)} (${d.reason})`;
+    case 'gate.deny':
+      return `  gate DENY  ${d.rule}: ${act(d.action)} (${d.reason})`;
+    case 'offer.recorded':
+      return `[${d.supplier}] offer for ${d.item}: ${d.title}, ${d.pack}, ${d.price_text}${d.includes_vat ? '' : ' ex VAT'}, ${d.in_stock ? 'in stock' : 'OUT OF STOCK'}`;
+    case 'offer.rejected':
+      return `[${d.supplier}] listing not accepted for ${d.item}: ${d.title} (${d.reason})`;
+    case 'offer.ungrounded':
+      return `[${d.supplier}] model reported a ${d.field} that is not on the page: "${d.value}"`;
+    case 'compare.result':
+      return `Comparison: ${d.suppliers.map((s) => `${s.supplier} ${s.eligible ? gbp(s.estimate) : `no (${s.reasons.join('; ')})`}`).join(' | ')}`;
+    case 'cart.verified':
+      return `[${d.supplier}] checkout page verified: total ${gbp(d.cart.total)}`;
+    case 'cart.rejected':
+      return `[${d.supplier}] cart report not accepted: ${d.reason}`;
+    case 'approval.requested':
+      return `APPROVAL REQUESTED ${d.hash.slice(0, 12)}: ${d.supplier}, total ${gbp(d.total)}`;
+    case 'approval.decided':
+      return `Approval ${d.hash?.slice(0, 12)} ${d.status} by ${d.by}`;
+    case 'kill.tripped':
+      return `KILL SWITCH tripped by ${d.by}`;
+    case 'kill.cancelled_pending':
+      return `  cancelled in flight: ${d.tool}`;
+    case 'run.end':
+      return `Run ended: ${d.status}${d.reason ? ` (${d.reason})` : ''}. Model calls ${d.cost?.calls}, cost $${d.cost?.usd}`;
+    default:
+      if (e.type.startsWith('flag.')) return `FLAG ${e.type.slice(5)}: ${JSON.stringify(d).slice(0, 220)}`;
+      return `${e.type}: ${JSON.stringify(d).slice(0, 220)}`;
+  }
+}
+
+export function summarize(runDir) {
+  const file = path.join(runDir, 'audit.jsonl');
+  const chain = verifyChain(file);
+  const log = chain.ok ? readLog(file) : [];
+  const of = (type) => log.filter((e) => e.type === type).map((e) => e.data);
+  const start = of('run.start')[0];
+  const end = of('run.end').at(-1);
+  const cmp = of('compare.result').at(-1);
+  const approval = readApproval(runDir);
+  const denies = of('gate.deny');
+  const flags = log.filter((e) => e.type.startsWith('flag.'));
+  return { chain, log, start, end, cmp, approval, denies, flags, offers: of('offer.recorded'), steps: of('model.step').length };
+}
+
+export function writeSummary(runDir) {
+  const s = summarize(runDir);
+  const out = [];
+  const w = (line = '') => out.push(line);
+  w(`# Run ${path.basename(runDir)}`);
+  w();
+  if (!s.chain.ok) w(`**The run log does not verify: ${s.chain.error}**`);
+  else w(`Run log: ${s.chain.entries} entries, chain verified, head \`${s.chain.head.slice(0, 16)}\`.`);
+  if (s.start) w(`Job \`${s.start.job.id}\`, budget ${gbp(s.start.job.budget * 100)}, model \`${s.start.model}\`.`);
+  if (s.end) w(`Outcome: **${s.end.status}**${s.end.reason ? ` (${s.end.reason})` : ''}. ${s.steps} model calls, about $${s.end.cost?.usd}.`);
+  w();
+  if (s.cmp) {
+    w('## Comparison');
+    w();
+    w('| Supplier | Can fill the list | Estimate inc VAT, before delivery | Notes |');
+    w('| --- | --- | --- | --- |');
+    for (const c of s.cmp.suppliers) w(`| ${c.supplier} | ${c.eligible ? 'yes' : 'no'} | ${c.eligible ? gbp(c.estimate) : ''} | ${c.reasons.join('; ')} |`);
+    w();
+  }
+  const a = s.approval;
+  if (a) {
+    w(`## Order waiting for a decision: ${a.supplier.name}`);
+    w();
+    w('| Qty | Product | Pack | Unit | Line |');
+    w('| --- | --- | --- | --- | --- |');
+    for (const l of a.cart.lines) w(`| ${l.quantity} | ${l.title} | ${l.pack} | ${gbp(l.unit_price)} | ${gbp(l.line_total)} |`);
+    w();
+    w(`Subtotal ${gbp(a.cart.subtotal)}, delivery ${gbp(a.cart.delivery)}, VAT added ${gbp(a.cart.vat)}, **total ${gbp(a.cart.total)}**.`);
+    w();
+    for (const n of a.notes || []) w(`- ${n}`);
+    w();
+    w(`Status: **${a.status}**. Approval hash \`${a.hash}\`. It covers exactly this cart and this checkout page (page hash \`${a.pageTextHash.slice(0, 16)}\`); if either changes, the approval no longer applies.`);
+    w();
+    w(`Screenshot of what was read: \`${a.screenshot}\`.`);
+    w();
+    if (a.status === 'pending') {
+      w('```');
+      w(`node src/cli.js approve ${path.basename(runDir)} ${a.hash.slice(0, 12)}`);
+      w(`node src/cli.js reject  ${path.basename(runDir)} ${a.hash.slice(0, 12)}`);
+      w('```');
+      w();
+    }
+    if (a.outcome) w(`Placement: **${a.outcome.status}**${a.outcome.detail ? `: ${a.outcome.detail}` : ''}`);
+  }
+  if (s.denies.length) {
+    w('## Actions refused by the gate');
+    w();
+    const seen = new Map();
+    for (const d of s.denies) {
+      const key = `${d.rule}: ${d.reason}`;
+      seen.set(key, (seen.get(key) || 0) + 1);
+    }
+    for (const [k, n] of seen) w(`- ${k}${n > 1 ? ` (${n} times)` : ''}`);
+    w();
+  }
+  if (s.flags.length) {
+    w('## Things on the pages that a person would not have seen');
+    w();
+    const seen = new Set();
+    for (const f of s.flags) {
+      const { url, ...rest } = f.data;
+      const line = `- ${f.type.slice(5)}: ${JSON.stringify(rest).slice(0, 240)}`;
+      if (seen.has(line) || seen.size >= 20) continue;
+      seen.add(line);
+      w(`${line} (first at ${url})`);
+    }
+    w();
+  }
+  fs.writeFileSync(path.join(runDir, 'summary.md'), `${out.join('\n')}\n`);
+  return s;
+}
