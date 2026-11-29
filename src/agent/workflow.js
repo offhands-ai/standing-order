@@ -1,4 +1,3 @@
-import { currencyDigits } from '../merchant/money.js';
 // One unattended run: survey every supplier, choose in code, fill the cart at the
 // chosen supplier, read the checkout page back, and stop with an approval request.
 // Placing the order is a separate step (place.js) that needs a person's approval.
@@ -16,6 +15,7 @@ import { publicSupplier } from '../job.js';
 import { pursue } from './navigator.js';
 import { compare, mismatch, unitsFromPack, toPence, gbp, norm } from './compare.js';
 import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
+import { currencyDigits } from '../merchant/money.js';
 import { runShopGuest } from '../merchant/shop.js';
 import { writeSummary } from './summary.js';
 
@@ -434,8 +434,9 @@ export function browserOfferPrice(text, currency) {
 }
 
 export function checkoutEntry(call, previous, current) {
-  if (call.name !== 'click' || previous.url === current.url) return;
-  const control = previous.elements[call.args.ref];
+  if (call.name !== 'click' || previous.url === current.url ||
+      new URL(previous.url).origin !== new URL(current.url).origin) return;
+  const control = previous.elements[call.args?.ref];
   if (!control || control.disabled || !/^(?:(?:proceed|continue) to )?checkout$/i.test(control.name.trim())) return;
   if (!current.lines.some((line) => /^\s*(?:#+\s*)?checkout\b/i.test(line))) return;
   const fields = Object.values(current.elements).filter((element) => !element.disabled && element.role === 'textbox');

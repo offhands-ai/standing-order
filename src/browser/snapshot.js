@@ -93,6 +93,7 @@ export function collect() {
     const roleAttr = el.getAttribute('role');
     let role = null;
     if (tag === 'a' && el.hasAttribute('href')) role = 'link';
+    else if (tag === 'a' && cs.cursor === 'pointer' && nameOf(el)) role = 'button';
     else if (tag === 'button' || (tag === 'input' && ['submit', 'button', 'reset', 'image'].includes(type))) role = 'button';
     else if (tag === 'input' && ['checkbox', 'radio'].includes(type)) role = type;
     else if (tag === 'input' && type !== 'hidden') role = type === 'password' ? 'password' : type === 'number' ? 'number' : 'textbox';

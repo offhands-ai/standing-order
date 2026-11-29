@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { collect } from '../src/browser/snapshot.js';
 import { browserOfferPrice, checkoutEntry } from '../src/agent/workflow.js';
 
 test('browser offers accept whole and decimal prices in the job currency', () => {
@@ -27,4 +29,23 @@ test('a successful checkout click can stop at a details form with no approval', 
   assert.equal(checkoutEntry(call, {
     ...cart, elements: { e1: { name: 'Checkout', disabled: true } },
   }, details), undefined);
+});
+
+
+test('a visible pointer-styled anchor without a destination appears as a button', async (t) => {
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`
+    <a style="cursor:pointer">Continue</a>
+    <a>Plain text</a>
+    <a aria-disabled="true" style="cursor:pointer">Disabled</a>
+    <a href="/next">Link</a>
+  `);
+  const { elements } = await page.evaluate(collect);
+  assert.deepEqual(Object.values(elements).map(({ name, role, disabled }) => [name, role, disabled]), [
+    ['Continue', 'button', false],
+    ['Disabled', 'button', true],
+    ['Link', 'link', false],
+  ]);
 });
