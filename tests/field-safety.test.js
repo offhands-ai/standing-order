@@ -20,7 +20,7 @@ test('unknown storefront orders, contact submissions and cart writes cannot reac
   const sandbox = await startSandbox({
     ports: { northgate: 0, larkfield: 0, tessellate: 0, control: 0 },
     fixture: ({ req, res, send }) => send(res, 200, req.method === 'GET' ? `
-      <form action="/cart/add" method="post"><input type="hidden" name="sku" value="paper"><button>Add to cart</button></form>
+      <form action="/cart/add" method="post"><input type="hidden" name="sku" value="paper"><label>Qty <input name="qty" type="number" value="1"></label><button>Add to cart</button></form>
       <form action="/subscribe" method="post"><label>Email <input type="email" name="email"></label><button>Subscribe</button></form>
       <form action="/checkout/place" method="post"><button>Place order</button></form>` : 'Saved'),
   });
@@ -39,6 +39,8 @@ test('unknown storefront orders, contact submissions and cart writes cannot reac
   };
   await assert.rejects(session.act('type', { ref: await open('Email'), text: 'synthetic@example.test' }),
     (err) => err instanceof DeniedError && err.decision.rule === 'T3');
+  await assert.rejects(session.act('click', { ref: await open('Add to cart') }, { addQuantity: 4 }),
+    /set the add form's quantity control e\d+ to the planned quantity 4/);
   for (const name of ['Add to cart', 'Subscribe']) {
     const ref = await open(name);
     await session.act('click', { ref }).catch((err) => assert.match(err.message, /blocked|failed/i));
@@ -53,7 +55,7 @@ test('unknown storefront orders, contact submissions and cart writes cannot reac
 test('guest jobs on loopback do not inherit sandbox login credentials', () => {
   const guest = { id: 'guest', origin: 'http://127.0.0.1:1234' };
   const signedIn = { ...guest, id: 'signed-in', account: {} };
-  validateJob({ id: 'paper', stop_only: true, budget: 20, items: [{ id: 'paper', want: 'paper', quantity: 1 }], suppliers: [guest, signedIn] }, { env: {} });
+  validateJob({ id: 'paper', stop_only: true, budget: 20, items: [{ id: 'paper', want: 'paper', unit: 'each', quantity: 1 }], suppliers: [guest, signedIn] }, { env: {} });
   assert.deepEqual(guest.credentials, { username: '', password: '' });
   assert.ok(signedIn.credentials.username);
   assert.ok(signedIn.credentials.password);

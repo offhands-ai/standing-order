@@ -108,7 +108,7 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       let ok = true;
       let denial;
       try {
-        result = await session.act(call.name, call.args, { account });
+        result = await session.act(call.name, call.args, { account, addQuantity: goal.kind === 'add_line' ? goal.line?.packs : undefined });
       } catch (err) {
         if (err instanceof KilledError) throw err;
         if (!(err instanceof ToolError)) throw err;

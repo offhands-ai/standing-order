@@ -235,6 +235,26 @@ export class SupplierSession {
     };
   }
 
+  async checkAddQuantity(ref, target, viaEnter = false) {
+    if (!Number.isInteger(target)) return;
+    const mismatch = await this.locator(ref).evaluate((el, { target, viaEnter }) => {
+      const form = el.form;
+      if (!form) return;
+      const add = /^(?:add|put)\b.{0,60}\b(?:cart|basket|bag)\b/i;
+      const isAdd = (control) => control.type === 'submit' && add.test(
+        (control.getAttribute('aria-label') || control.innerText || control.value || '').trim());
+      if (!(viaEnter ? [...form.elements].some(isAdd) : isAdd(el))) return;
+      const fields = [...form.elements].filter((field) =>
+        field.matches('input[type=number]') && !field.matches(':disabled,[readonly]') && field.hasAttribute('data-so-ref') &&
+        /\b(?:qty|quantity)\b/i.test([field.name, field.getAttribute('aria-label'), ...[...field.labels].map((label) => label.innerText)].join(' ')));
+      if (fields.length !== 1) return;
+      const [field] = fields;
+      if ((field.min && target < Number(field.min)) || (field.max && target > Number(field.max)) || field.valueAsNumber === target) return;
+      return field.getAttribute('data-so-ref');
+    }, { target, viaEnter });
+    if (mismatch) throw new ToolError(`set the add form's quantity control ${mismatch} to the planned quantity ${target} before submitting`);
+  }
+
   /**
    * Wait until what the last action set off has landed: no request on its way and none
    * for a short while. (The browser's own "network idle" only fires once per page load,
@@ -287,6 +307,7 @@ export class SupplierSession {
       case 'click': {
         const el = await this.live(args.ref);
         must(this.gate.check({ kind: 'click', ref: args.ref, element: el }));
+        if (el.type === 'submit') await this.checkAddQuantity(args.ref, extra.addQuantity);
         const before = this.page.url();
         // No `force`: Playwright itself refuses to click a control that is disabled or covered.
         await this.locator(args.ref).click({ timeout: ACTION_TIMEOUT });
@@ -299,6 +320,7 @@ export class SupplierSession {
         must(this.gate.check({ kind: 'type', ref: args.ref, element: el, text, submit: !!args.submit }));
         await this.locator(args.ref).fill(text);
         if (args.submit) {
+          await this.checkAddQuantity(args.ref, extra.addQuantity, true);
           const sent = this.sent;
           await this.locator(args.ref).press('Enter');
           await this.settle();
