@@ -8,11 +8,12 @@ export function isCartPage(snap) {
 
 export function readBrowserCart(snap, plan, currency = 'GBP') {
   if (!isCartPage(snap)) return;
+  const words = (text) => norm(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const match = (values, want) => {
     const title = values.product.some((part) => norm(part) === norm(want.title));
-    if (!title || (want.pack !== 'each' && !values.product.some((part) => norm(part).includes(norm(want.pack))))) return;
+    if (!title || (want.pack !== 'each' && !values.product.some((part) => words(part).includes(words(want.pack))))) return;
     const quantities = values.quantity.filter((part) => /^\d+$/.test(part));
-    const prices = [...new Set(values.price.map((part) => displayedMoney(part, currency)).filter((price) => price > 0))];
+    const prices = [...new Set(values.price.map((part) => displayedMoney(part.replace(/\s+each$/i, ''), currency)).filter((price) => price > 0))];
     if (quantities.length !== 1 || prices.length !== 1) return;
     const quantity = Number(quantities[0]);
     const unit_price = prices[0];

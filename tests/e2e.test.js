@@ -175,7 +175,9 @@ test('over budget means no order request at all', { timeout: 120_000 }, async (t
   const w = await world({ edit: (job) => ({ ...job, budget: 150 }) });
   t.after(w.stop);
   const run = await start(w);
-  assert.equal(run.status, 'no_order');
+  assert.equal(run.status, 'cart_verified');
+  assert.equal(run.cart_verified, true);
+  assert.match(run.reason, /over the budget/);
   assert.equal(readApproval(run.runDir), null);
   assert.deepEqual(await w.orders(), []);
 });
