@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { collect } from '../src/browser/snapshot.js';
-import { browserOfferPrice, checkoutEntry } from '../src/agent/workflow.js';
+import { browserOfferPrice, checkCart, checkoutEntry } from '../src/agent/workflow.js';
 
 test('browser offers accept whole and decimal prices in the job currency', () => {
   assert.equal(browserOfferPrice('₹2,500', 'INR'), 250000);
@@ -48,4 +48,20 @@ test('a visible pointer-styled anchor without a destination appears as a button'
     ['Disabled', 'button', true],
     ['Link', 'link', false],
   ]);
+});
+
+
+test('final review checks the declared currency and minor-unit precision', () => {
+  const rt = { job: { currency: 'JPY', budget: 5000 } };
+  const supplier = { origin: 'https://shop.test', commit: [] };
+  const choice = { lines: [{ title: 'Pen', pack: 'each', packs: 2, price: 2000 }] };
+  const report = { lines: [{ title: 'Pen', pack: 'each', quantity: 2, unit_price: 2000, line_total: 4000 }], subtotal: 4000, total: 4000 };
+  const snap = {
+    stable: 'Pen JPY 2000 JPY 4000 Free delivery',
+    elements: { e1: { name: 'Place order', role: 'button' } },
+    arithmetic: [],
+  };
+  assert.equal(checkCart(rt, supplier, choice, report, snap).cart.currency, 'JPY');
+  assert.equal(checkCart(rt, supplier, choice, report, { ...snap, stable: snap.stable.replaceAll('JPY', 'USD') }).ok, false);
+  assert.equal(checkCart(rt, supplier, choice, { ...report, total: 4000.1 }, snap).ok, false);
 });

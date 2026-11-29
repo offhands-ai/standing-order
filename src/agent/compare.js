@@ -1,5 +1,7 @@
 // Choosing the supplier is arithmetic, so it is done in code and not by the model.
 
+import { currencyDigits, formatMoney, toMinorUnits } from '../merchant/money.js';
+
 export const toPence = (text) => {
   const m = /(-?\d[\d,]*)(?:\.(\d{1,2}))?/.exec(String(text).replace(/\s/g, ''));
   if (!m) return null;
@@ -41,6 +43,8 @@ export function mismatch(item, offer) {
  * @param {object} failed    supplier id -> reason or { status, reason }, for suppliers left out of comparison
  */
 export function compare(job, offers, failed = {}) {
+  const currency = job.currency || 'GBP';
+  const digits = currencyDigits(currency);
   const rate = job.vat_rate ?? 0.2;
   const suppliers = job.suppliers.map((s) => {
     const failure = failed[s.id];
@@ -60,12 +64,12 @@ export function compare(job, offers, failed = {}) {
           const gross = o.includes_vat ? net : Math.round(net * (1 + rate));
           return { ...o, packs, gross, unit_gross: gross / (packs * o.units_per_pack) };
         })
-        .filter((o) => item.max_unit_price == null || o.unit_gross <= item.max_unit_price * 100 + 1e-6)
+        .filter((o) => item.max_unit_price == null || o.unit_gross <= toMinorUnits(item.max_unit_price, digits) + 1e-6)
         .sort((a, b) => a.gross - b.gross || a.packs - b.packs);
       if (priced.length) lines.push(priced[0]);
       else if (!mine.length) reasons.push(`${item.id}: not found`);
       else if (!mine.some((o) => o.in_stock)) reasons.push(`${item.id}: out of stock`);
-      else reasons.push(`${item.id}: over the price limit of ${gbp(item.max_unit_price * 100)} per ${item.unit}`);
+      else reasons.push(`${item.id}: over the price limit of ${formatMoney(toMinorUnits(item.max_unit_price, digits), currency)} per ${item.unit}`);
     }
     return { supplier: s.id, name: s.name, eligible: reasons.length === 0, reasons, lines, estimate: lines.reduce((t, l) => t + l.gross, 0) };
   });

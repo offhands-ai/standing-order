@@ -14,7 +14,7 @@ import { launchBrowser, SupplierSession } from '../browser/session.js';
 import { loadJob, publicSupplier } from '../job.js';
 import { makeGateContext, writeRunState } from './workflow.js';
 import { writeSummary } from './summary.js';
-import { gbp } from './compare.js';
+import { formatMoney } from '../merchant/money.js';
 
 const count = (text, needle) => text.split(needle).length - 1;
 
@@ -49,7 +49,7 @@ export async function placeOrder({ runDir, runsDir = path.dirname(runDir), headl
     await session.start();
 
     // What the order list looks like before, so that afterwards the truth can be read from it.
-    const total = gbp(rec.cart.total);
+    const total = formatMoney(rec.cart.total, rec.cart.currency);
     let before = null;
     if (supplier.orders_path) {
       await session.act('goto', { url: supplier.origin + supplier.orders_path });

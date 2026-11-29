@@ -13,7 +13,7 @@ import { summarize, describe } from './agent/summary.js';
 import { readApproval } from './guard/approval.js';
 import { verifyChain, readLog } from './audit/log.js';
 import { KillSwitch, setLatch, clearLatch, latched } from './kill.js';
-import { gbp } from './agent/compare.js';
+import { formatMoney, currencyDigits } from './merchant/money.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -96,7 +96,7 @@ async function main() {
 
   const once = async (kill, model = createModel()) => {
     const job = loadJob(jobFile);
-    const budget = job.suppliers[0].merchant_protocol ? `${job.currency} ${job.budget}` : gbp(job.budget * 100);
+    const budget = job.suppliers[0].merchant_protocol ? `${job.currency} ${job.budget}` : formatMoney(job.budget * 10 ** currencyDigits(job.currency || 'GBP'), job.currency);
     log(`Run starting. Job ${job.id}, budget ${budget}, model ${model.name}`);
     const out = await runJob({ job, model, runsDir, headless, video: !!flags.video, kill, log });
     report(out.runDir);
@@ -110,11 +110,11 @@ async function main() {
     if (run.interface) console.log(`Interface ${run.interface}${run.transport ? ` (${run.transport})` : ''} · stage ${run.stage || 'none'}`);
     if (run.cart_verified) console.log(`Verified cart · checkout handoff ${run.handoff_available ? 'available' : 'unavailable'}`);
     if (run.cost) console.log(`Model calls ${run.cost.calls}, about $${run.cost.usd}`);
-    for (const c of run.comparison || []) console.log(`  ${c.supplier.padEnd(26)} ${c.eligible ? gbp(c.estimate) : c.status || 'cannot fill'}${c.reasons?.length ? `  (${c.reasons.join('; ')})` : ''}`);
+    for (const c of run.comparison || []) console.log(`  ${c.supplier.padEnd(26)} ${c.eligible ? formatMoney(c.estimate, run.currency) : c.status || 'cannot fill'}${c.reasons?.length ? `  (${c.reasons.join('; ')})` : ''}`);
     if (a) {
       console.log(`\nOrder at ${a.supplier.name}: ${a.status}${a.outcome ? ` -> ${a.outcome.status}: ${a.outcome.detail}` : ''}`);
-      for (const l of a.cart.lines) console.log(`  ${String(l.quantity).padStart(3)} x ${l.title} (${l.pack}) ${gbp(l.unit_price)} = ${gbp(l.line_total)}`);
-      console.log(`  subtotal ${gbp(a.cart.subtotal)}, delivery ${gbp(a.cart.delivery)}, VAT added ${gbp(a.cart.vat)}, total ${gbp(a.cart.total)}`);
+      for (const l of a.cart.lines) console.log(`  ${String(l.quantity).padStart(3)} x ${l.title} (${l.pack}) ${formatMoney(l.unit_price, a.cart.currency)} = ${formatMoney(l.line_total, a.cart.currency)}`);
+      console.log(`  subtotal ${formatMoney(a.cart.subtotal, a.cart.currency)}, delivery ${formatMoney(a.cart.delivery, a.cart.currency)}, VAT added ${formatMoney(a.cart.vat, a.cart.currency)}, total ${formatMoney(a.cart.total, a.cart.currency)}`);
       for (const n of a.notes || []) console.log(`  note: ${n}`);
       if (a.status === 'pending') console.log(`\nTo place it:  standing-order approve ${a.hash.slice(0, 12)}\nTo decline:   standing-order reject ${a.hash.slice(0, 12)}`);
     }

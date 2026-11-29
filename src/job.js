@@ -41,6 +41,10 @@ export function loadJob(file, env = process.env) {
       Object.defineProperty(s, 'credentials', { value: { username: '', password: '' }, enumerable: false });
       continue;
     }
+    const digits = currencyDigits(job.currency ?? 'GBP');
+    if (!toMinorUnits(job.budget, digits) || job.items?.some((item) => item.max_unit_price != null && !toMinorUnits(item.max_unit_price, digits))) {
+      problems.push('browser jobs require a supported currency and positive amounts at its minor-unit precision');
+    }
     if (!Array.isArray(s.commit) || !s.commit.length) problems.push(`supplier ${s.id}: list the request(s) that place an order under "commit"`);
     const username = env[s.account?.username_env] || (isLoopback(s.origin) ? TEST_ACCOUNT.email : '');
     const password = env[s.account?.password_env] || (isLoopback(s.origin) ? TEST_ACCOUNT.password : '');

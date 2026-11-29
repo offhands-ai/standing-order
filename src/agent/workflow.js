@@ -13,9 +13,9 @@ import { launchBrowser, SupplierSession, SupplierPageError } from '../browser/se
 import { CostMeter } from '../model/index.js';
 import { publicSupplier } from '../job.js';
 import { pursue } from './navigator.js';
-import { compare, mismatch, unitsFromPack, toPence, gbp, norm } from './compare.js';
+import { compare, mismatch, unitsFromPack, norm } from './compare.js';
 import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
-import { currencyDigits } from '../merchant/money.js';
+import { currencyDigits, displayedMoney, formatMoney, observedAmounts, toMinorUnits } from '../merchant/money.js';
 import { runShopGuest } from '../merchant/shop.js';
 import { writeSummary } from './summary.js';
 
@@ -95,10 +95,10 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   const interfaceUsed = job.suppliers[0].merchant_protocol ? 'merchant_protocol:mcp' : 'browser_dom';
   const state = (patch) => writeRunState(runDir, { ...patch, cost: meter.summary() });
   rt.state = state;
-  state({ runId, jobId: job.id, title: job.title, model: model.name, status: 'running', interface: interfaceUsed, phase: 'starting', startedAt: new Date().toISOString() });
+  state({ runId, jobId: job.id, title: job.title, model: model.name, status: 'running', currency: job.currency, interface: interfaceUsed, phase: 'starting', startedAt: new Date().toISOString() });
   audit.append('run.start', {
     run: runId,
-    job: { id: job.id, budget: job.budget, currency: interfaceUsed === 'browser_dom' ? undefined : job.currency, items: job.items, suppliers: job.suppliers.map(publicSupplier) },
+    job: { id: job.id, budget: job.budget, currency: job.currency, items: job.items, suppliers: job.suppliers.map(publicSupplier) },
     model: model.name,
   });
   kill.onTrip((t) => audit.append('kill.tripped', t));
@@ -177,7 +177,7 @@ async function main(rt) {
     const choice = cmp.suppliers.find((s) => s.supplier === id);
     const supplier = job.suppliers.find((s) => s.id === id);
     state({ phase: 'fill_cart', supplier: id });
-    log(`Filling the cart at ${supplier.name} (estimate ${gbp(choice.estimate)})`);
+    log(`Filling the cart at ${supplier.name} (estimate ${formatMoney(choice.estimate, job.currency)})`);
     let filled;
     try {
       filled = await fill(rt, supplier, choice);
@@ -207,7 +207,7 @@ async function main(rt) {
     await session.saveState(path.join(rt.runDir, 'session.json'));
     const runnerUp = cmp.ranked.slice(cmp.ranked.indexOf(id) + 1).map((x) => cmp.suppliers.find((s) => s.supplier === x))[0];
     const notes = problems.filter((p) => !p.status).map((p) => `Skipped ${p.text}`);
-    if (runnerUp) notes.push(`Next best: ${runnerUp.name}, estimated ${gbp(runnerUp.estimate)} before delivery.`);
+    if (runnerUp) notes.push(`Next best: ${runnerUp.name}, estimated ${formatMoney(runnerUp.estimate, job.currency)} before delivery.`);
     for (const s of cmp.suppliers.filter((x) => !x.eligible)) {
       notes.push(`${s.name}${s.status ? '' : ' cannot fill the list'}: ${s.reasons.join('; ')}.`);
     }
@@ -221,7 +221,7 @@ async function main(rt) {
       screenshot: 'checkout.png',
       notes,
     });
-    audit.append('approval.requested', { hash: approval.hash, supplier: id, total: filled.cart.total, page_hash: filled.snap.textHash, expires: approval.expiresAt });
+    audit.append('approval.requested', { hash: approval.hash, supplier: id, total: filled.cart.total, currency: filled.cart.currency, page_hash: filled.snap.textHash, expires: approval.expiresAt });
     return { status: 'awaiting_approval', stage: 'final_review', supplier: id, total: filled.cart.total, approval: approval.hash };
   }
   const status = problems.find((p) => p.status === 'access_denied')?.status
@@ -242,6 +242,7 @@ function publishComparison(rt) {
   const { job, audit, state } = rt;
   const cmp = compare(job, rt.offers, rt.failed);
   audit.append('compare.result', {
+    currency: job.currency,
     ranked: cmp.ranked,
     suppliers: cmp.suppliers.map((s) => ({
       supplier: s.supplier,
@@ -376,8 +377,7 @@ function recordOffer(rt, supplier, item, found) {
       }
     }
     const currency = rt.job.currency || 'GBP';
-    const price = currency === 'GBP' && /\d+\.\d\d/.test(priceText)
-      ? toPence(priceText) : browserOfferPrice(priceText, currency);
+    const price = browserOfferPrice(priceText, currency);
     if (!(price > 0)) return { reply: `Not recorded: "${priceText}" is not a price like ${currency === 'GBP' ? '£12.34' : `a displayed ${currency} amount`}.` };
     const why = mismatch(item, { title, pack });
     if (why) {
@@ -419,19 +419,7 @@ function recordOffer(rt, supplier, item, found) {
   };
 }
 
-/** These browser amounts are compared in hundredths, as in the legacy GBP flow. */
-export function browserOfferPrice(text, currency) {
-  if (currencyDigits(currency) !== 2) return null;
-  const symbol = new Intl.NumberFormat('en', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
-    .formatToParts(0).find((part) => part.type === 'currency')?.value;
-  const prefixes = currency === 'INR' ? [symbol, currency, 'Rs.', 'Rs'] : [symbol, currency];
-  const prefix = prefixes.find((value) => value && text.startsWith(value));
-  if (!prefix) return null;
-  const amount = text.slice(prefix.length).trim();
-  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(amount)) return null;
-  const price = toPence(amount);
-  return Number.isSafeInteger(price) && price > 0 ? price : null;
-}
+export const browserOfferPrice = (text, currency) => displayedMoney(text, currency) || null;
 
 export function checkoutEntry(call, previous, current) {
   if (call.name !== 'click' || previous.url === current.url ||
@@ -446,8 +434,6 @@ export function checkoutEntry(call, previous, current) {
     reason: 'Checkout entry reached. A person must supply the requested details before final review.',
   };
 }
-
-const P = (n) => Math.round(Number(n) * 100);
 
 async function fill(rt, supplier, choice) {
   const session = rt.sessions[supplier.id];
@@ -471,7 +457,7 @@ async function fill(rt, supplier, choice) {
     handlers: {
       report_cart: async (args, snap) => {
         const verdict = checkCart(rt, supplier, choice, args, snap);
-        if (verdict.ok) return { final: true, value: verdict, note: `cart verified, total ${gbp(verdict.cart.total)}` };
+        if (verdict.ok) return { final: true, value: verdict, note: `cart verified, total ${formatMoney(verdict.cart.total, rt.job.currency)}` };
         rt.audit.append('cart.rejected', { supplier: supplier.id, reason: verdict.reason, fatal: !!verdict.fatal });
         if (verdict.fatal || ++rejected >= 3) return { final: true, status: 'blocked', reason: verdict.reason };
         return { reply: `Not accepted: ${verdict.reason}`, withPage: true };
@@ -486,7 +472,10 @@ async function fill(rt, supplier, choice) {
 
 /** Everything about the reported cart is checked here, against the page, the plan and the budget. */
 export function checkCart(rt, supplier, choice, args, snap) {
-  if (rt.job.currency && rt.job.currency !== 'GBP') return { ok: false, fatal: true, reason: 'final review requires a cart verifier for this currency' };
+  const currency = rt.job.currency || 'GBP';
+  const digits = currencyDigits(currency);
+  const minor = (value) => value === 0 ? 0 : toMinorUnits(value, digits);
+  const money = (amount) => formatMoney(amount, currency);
   const page = norm(snap.stable);
   const commit = Object.values(snap.elements).find((e) => !e.disabled && e.role === 'button' && isCommitControl(e, supplier));
   if (!commit) return { ok: false, reason: 'this page has no button that places the order, so it is not the checkout page yet' };
@@ -495,20 +484,22 @@ export function checkCart(rt, supplier, choice, args, snap) {
     return { ok: false, fatal: true, reason: `the checkout page's own figures do not add up (${a.quantity} × ${a.price} is shown as ${a.shown}); nothing will be ordered from this page` };
   }
   const lines = Array.isArray(args.lines) ? args.lines : [];
-  const shown = (pence) => page.includes(gbp(pence).toLowerCase());
-  const cart = { lines: [], subtotal: P(args.subtotal), delivery: P(args.delivery || 0), vat: P(args.vat || 0), total: P(args.total) };
+  const amounts = observedAmounts(snap.stable, currency);
+  const shown = (amount) => amounts.has(amount);
+  const cart = { ...(rt.job.currency ? { currency } : {}), lines: [], subtotal: minor(args.subtotal), delivery: minor(args.delivery || 0), vat: minor(args.vat || 0), total: minor(args.total) };
+  if ([cart.subtotal, cart.total, cart.delivery, cart.vat].some((n) => n === undefined)) return { ok: false, reason: 'cart amounts must use the job currency precision' };
   for (const l of lines) {
-    const line = { title: String(l.title || '').trim(), pack: String(l.pack || '').trim(), quantity: Number(l.quantity), unit_price: P(l.unit_price), line_total: P(l.line_total) };
+    const line = { title: String(l.title || '').trim(), pack: String(l.pack || '').trim(), quantity: Number(l.quantity), unit_price: minor(l.unit_price), line_total: minor(l.line_total) };
     if (!line.title || !page.includes(norm(line.title))) return { ok: false, reason: `"${line.title.slice(0, 60)}" is not on the checkout page as written` };
     if (!shown(line.unit_price) || !shown(line.line_total)) return { ok: false, reason: `the amounts for "${line.title.slice(0, 60)}" are not on the page as reported` };
     if (!Number.isInteger(line.quantity) || line.quantity * line.unit_price !== line.line_total) {
-      return { ok: false, reason: `${line.quantity} × ${gbp(line.unit_price)} is not ${gbp(line.line_total)} for "${line.title.slice(0, 60)}"; the page's figures do not add up` };
+      return { ok: false, reason: `${line.quantity} × ${money(line.unit_price)} is not ${money(line.line_total)} for "${line.title.slice(0, 60)}"; the page's figures do not add up` };
     }
     cart.lines.push(line);
   }
-  for (const [label, v] of [['subtotal', cart.subtotal], ['total', cart.total]]) if (!shown(v)) return { ok: false, reason: `the ${label} ${gbp(v)} is not on the page` };
-  if (cart.delivery ? !shown(cart.delivery) : !/free|£0\.00/.test(page)) return { ok: false, reason: 'the delivery charge is not on the page as reported' };
-  if (cart.vat && !shown(cart.vat)) return { ok: false, reason: `the VAT amount ${gbp(cart.vat)} is not on the page` };
+  for (const [label, v] of [['subtotal', cart.subtotal], ['total', cart.total]]) if (!shown(v)) return { ok: false, reason: `the ${label} ${money(v)} is not on the page` };
+  if (cart.delivery ? !shown(cart.delivery) : !/\bfree\b/.test(page) && !shown(0)) return { ok: false, reason: 'the delivery charge is not on the page as reported' };
+  if (cart.vat && !shown(cart.vat)) return { ok: false, reason: `the VAT amount ${money(cart.vat)} is not on the page` };
 
   // The plan: the right things, the right number of them, at the price that was compared.
   const left = [...cart.lines];
@@ -521,17 +512,17 @@ export function checkCart(rt, supplier, choice, args, snap) {
     const got = left.splice(i, 1)[0];
     if (got.quantity !== want.packs) return { ok: false, reason: `"${want.title}" (${want.pack}) has quantity ${got.quantity}; it must be ${want.packs}` };
     if (got.unit_price !== want.price) {
-      return { ok: false, fatal: true, reason: `"${want.title}" is ${gbp(got.unit_price)} at checkout but was ${gbp(want.price)} when compared` };
+      return { ok: false, fatal: true, reason: `"${want.title}" is ${money(got.unit_price)} at checkout but was ${money(want.price)} when compared` };
     }
   }
   if (left.length) return { ok: false, reason: `the cart also holds "${left[0].title}", which is not on the list; remove it` };
 
   const sum = cart.lines.reduce((t, l) => t + l.line_total, 0);
-  if (sum !== cart.subtotal) return { ok: false, reason: `the lines add up to ${gbp(sum)} but the page shows a subtotal of ${gbp(cart.subtotal)}` };
+  if (sum !== cart.subtotal) return { ok: false, reason: `the lines add up to ${money(sum)} but the page shows a subtotal of ${money(cart.subtotal)}` };
   if (cart.subtotal + cart.delivery + cart.vat !== cart.total) {
-    return { ok: false, reason: `${gbp(cart.subtotal)} + ${gbp(cart.delivery)} delivery + ${gbp(cart.vat)} VAT is not the total shown, ${gbp(cart.total)}` };
+    return { ok: false, reason: `${money(cart.subtotal)} + ${money(cart.delivery)} delivery + ${money(cart.vat)} VAT is not the total shown, ${money(cart.total)}` };
   }
-  const budget = P(rt.job.budget);
-  if (cart.total > budget) return { ok: false, fatal: true, reason: `the total ${gbp(cart.total)} is over the budget of ${gbp(budget)}` };
+  const budget = minor(rt.job.budget);
+  if (cart.total > budget) return { ok: false, fatal: true, reason: `the total ${money(cart.total)} is over the budget of ${money(budget)}` };
   return { ok: true, cart, snap, commitControl: { name: commit.name, formAction: commit.formAction, formMethod: commit.formMethod } };
 }
