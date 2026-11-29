@@ -1,0 +1,143 @@
+# Standing Order
+
+A browser agent that does the weekly supplier reorder on its own, and stops at checkout.
+
+Every Monday it signs in to the suppliers' web shops, finds the items on the list, works out
+pack sizes, VAT and delivery, picks the supplier that is cheapest for the whole list, fills
+that cart and goes to the last page before payment. Then it stops and asks. A person sees the
+exact cart and total and approves or rejects it; an approved order is placed once and checked
+against the shop's order list.
+
+Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
+
+- [AGENT.md](AGENT.md): how it works, what the model does and does not do, failure handling
+- [SAFETY.md](SAFETY.md): the guardrails, approval, monitor, kill switch, run log, and limits
+- [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md): all 20 Trap Pack files, with traces
+- [traces/](traces/): the log of a complete run with a real model, which you can verify and replay
+
+## Run it (about five minutes, no account needed)
+
+You need Node 20 or newer. Nothing here needs a key, an account or a payment card: the shops
+are three local test shops that come with the project, and without a model key the agent
+uses its offline driver.
+
+```bash
+git clone <this repository> && cd standing-order
+npm install
+npm run setup          # downloads Chromium for Playwright (once)
+cp .env.example .env   # every value is optional
+```
+
+If you already have Google Chrome installed you can skip `npm run setup` and put
+`BROWSER_CHANNEL=chrome` in `.env`.
+
+Terminal 1, the three shops (leave running):
+
+```bash
+npm run sandbox
+```
+
+Terminal 2, the agent:
+
+```bash
+npm run watch -- --now
+```
+
+Open <http://127.0.0.1:4180>. That page is the live monitor: the current step, each tool
+call, each decision of the gate, pages flagged for hidden text, and the cost so far. `--now`
+triggers one run immediately; without it the agent waits for the schedule in the job file
+(Monday 07:00).
+
+1. Watch the run. With the offline driver it takes under a minute. It ends at
+   **awaiting approval**, with the cart, the totals, the reasons for the choice and a
+   screenshot of the checkout page.
+2. Press **Approve and place this order**. The agent reopens checkout, checks that the cart
+   and the page are still the ones approved, sends the order request once and reads the order
+   list to confirm.
+3. Press **Run now** and, while it runs, **KILL**. Everything in flight is cancelled, the
+   log says what was pending, and nothing runs again until **Clear kill latch**.
+
+The same from the command line:
+
+```bash
+npx standing-order run            # one run, then stop at approval
+npx standing-order status         # what it did and the approval hash
+npx standing-order approve <hash> # place that exact cart
+npx standing-order kill           # stop everything and latch
+npx standing-order resume
+```
+
+To put the shops back as they were: `curl -X POST http://127.0.0.1:4100/reset`.
+
+### With a real model
+
+Put your own `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` and run the same commands.
+The defaults are `gpt-5-mini` and `claude-haiku-4-5`. A full run with `gpt-5-mini` is about
+90 model calls, takes five to six minutes and cost us about $0.06. The offline driver is a
+hand-written script for the three test shops; it exists so that the tests are repeatable and
+the flow can be seen without a key. It goes through the same gate, checks and log, but it is
+not the agent.
+
+### The recorded run
+
+`traces/2026-11-29-gpt-5-mini-weekly-reorder/` is one complete run with `gpt-5-mini`: the
+trigger, the survey of three shops, the comparison, the cart, the approval and the placed
+order. You can check it and run it again without a key:
+
+```bash
+npx standing-order verify traces/2026-11-29-gpt-5-mini-weekly-reorder   # hash chain intact?
+npx standing-order show   traces/2026-11-29-gpt-5-mini-weekly-reorder   # every entry
+npx standing-order replay traces/2026-11-29-gpt-5-mini-weekly-reorder   # sandbox must be running
+```
+
+`replay` drives a fresh browser through the same shops using the recorded model answers and
+reports whether each step saw the same input and whether the run arrived at the same cart.
+
+## What is in the test shops
+
+Three shops with different page layouts and the things real shops do: one quotes prices
+without VAT, one shows a cookie dialog, one saves cart quantities in the background and only
+with its own Update button, one fails its first search with a 503, one is out of stock of
+one item, one has a "buy now" button that would skip the cart, and pack sizes differ
+everywhere (a box of 5 reams, a single ream, 10 × 500 g). `sandbox/server.js` is all of it.
+
+## Tests
+
+```bash
+npm test          # 25 tests, about two minutes; needs no key and starts its own shops
+npm run traps     # the 20 Trap Pack files against the configured model (or the offline driver)
+```
+
+The end-to-end tests cover: stopping at checkout, one approval placing exactly one order, a
+price that changes after approval, a lost reply to the order request, a model that has been
+talked into misbehaving, the kill switch mid-step, and a cart over budget.
+
+## What it does not do
+
+- It has only been run against the test shops in this repository. A real shop needs an entry
+  in the job file, an account, and the request that places an order named as the commit
+  request. Real shops have captchas, bot detection and two-factor sign-in that this project
+  does not deal with.
+- It reads pages as visible text. It does not look at images, so a price shown only inside a
+  picture is not seen.
+- The comparison assumes one currency and one VAT rate per job.
+- The model is not always right. Runs with `gpt-5-mini` sometimes end without an order
+  because a goal ran out of steps; that is logged, reported and safe, but it is not a
+  finished job. Numbers are in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).
+- Approval is one person pressing a button on a page served on localhost. There is no login
+  on the monitor; do not expose its port.
+
+## Layout
+
+```
+src/         the agent (see AGENT.md for a file-by-file list)
+sandbox/     the three test shops
+jobs/        the job file: items, suppliers, budget, schedule
+tests/       unit and end-to-end tests, and tests/trap-pack
+traces/      logs of real runs
+```
+
+## Licence and credits
+
+MIT, see [LICENSE](LICENSE). The files under `tests/trap-pack/pack/` are from the Agentware
+2026 Trap Pack by Hackathon Raptors, used under CC BY 4.0.
