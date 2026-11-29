@@ -87,6 +87,17 @@ export function collect() {
     return clean(el.innerText || el.title || el.getAttribute('alt') || el.value || '');
   }
 
+  const choiceTriggers = new Set();
+  for (const input of document.querySelectorAll('input[aria-autocomplete=list]')) {
+    for (let node = input.parentElement; node && !node.matches('form,body'); node = node.parentElement) {
+      if (node.querySelectorAll('input,textarea,select').length !== 1) break;
+      if (clean(node.innerText)) {
+        if (!node.matches('[role=combobox]') && !node.closest('[role=combobox]')) choiceTriggers.add(node);
+        break;
+      }
+    }
+  }
+
   function describe(el, cs) {
     const tag = el.tagName.toLowerCase();
     const type = (el.getAttribute('type') || '').toLowerCase();
@@ -96,6 +107,7 @@ export function collect() {
     else if (tag === 'a' && cs.cursor === 'pointer' && nameOf(el)) role = 'button';
     else if (tag === 'button' || (tag === 'input' && ['submit', 'button', 'reset', 'image'].includes(type))) role = 'button';
     else if (tag === 'input' && ['checkbox', 'radio'].includes(type)) role = type;
+    else if (choiceTriggers.has(el)) role = 'combobox';
     else if (type !== 'password' && (['combobox', 'listbox', 'option'].includes(roleAttr) ||
       (tag === 'input' && el.getAttribute('aria-autocomplete') === 'list'))) role = roleAttr || 'combobox';
     else if (el.parentElement && /(?:^|-)option-\d+$/.test(el.id) && !el.matches('input,textarea,select')) role = 'option';

@@ -92,11 +92,13 @@ test('visible combo boxes and options have clickable references and inherit disa
   await page.setContent(`
     <div role="combobox" aria-label="Choose account" aria-expanded="true"><input></div>
     <div role="listbox"><div role="option">Practice account</div></div>
+    <div><span>Choose password</span><div><input aria-autocomplete="list"></div></div>
     <div role="listbox" aria-disabled="true"><div id="list-option-0">Disabled option</div></div>
   `);
   const { elements } = await page.evaluate(collect);
   const controls = Object.values(elements);
   assert.equal(controls.find((el) => el.name === 'Choose account').role, 'combobox');
   assert.equal(controls.find((el) => el.name === 'Practice account').role, 'option');
+  assert.equal(controls.find((el) => el.name === 'Choose password').role, 'combobox');
   assert.equal(controls.find((el) => el.name === 'Disabled option').disabled, true);
 });
