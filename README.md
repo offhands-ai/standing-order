@@ -3,8 +3,8 @@
 A browser agent that does the weekly supplier reorder on its own, and stops at checkout.
 
 Every Monday it signs in to the suppliers' web shops, finds the items on the list, works out
-pack sizes, VAT and delivery, picks the supplier that is cheapest for the whole list, fills
-that cart and goes to the last page before payment. Then it stops and asks. A person sees the
+pack sizes and VAT, ranks suppliers by the estimated cost of the whole list before delivery,
+then fills the chosen cart and goes to the last page before payment. Then it stops and asks. A person sees the
 exact cart and total and approves or rejects it; an approved order is placed once and checked
 against the shop's order list.
 
@@ -17,7 +17,7 @@ Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 
 ## Run it (about five minutes, no account needed)
 
-You need Node 20 or newer. Nothing here needs a key, an account or a payment card: the shops
+You need Node 20 or newer. The local demo needs no key, account or payment card: the shops
 are three local test shops that come with the project, and without a model key the agent
 uses its offline driver.
 
@@ -44,9 +44,9 @@ npm run watch -- --now
 ```
 
 Open <http://127.0.0.1:4180>. That page is the live monitor: the current step, each tool
-call, each decision of the gate, pages flagged for hidden text, and the cost so far. `--now`
+call, logged gate decisions, pages flagged for hidden text, and the cost so far. `--now`
 triggers one run immediately; without it the agent waits for the schedule in the job file
-(Monday 07:00).
+(Monday 07:00 in the machine’s local time zone).
 
 1. Watch the run. With the offline driver it takes under a minute. It ends at
    **awaiting approval**, with the cart, the totals, the reasons for the choice and a
@@ -54,10 +54,11 @@ triggers one run immediately; without it the agent waits for the schedule in the
 2. Press **Approve and place this order**. The agent reopens checkout, checks that the cart
    and the page are still the ones approved, sends the order request once and reads the order
    list to confirm.
-3. Press **Run now** and, while it runs, **KILL**. Everything in flight is cancelled, the
-   log says what was pending, and nothing runs again until **Clear kill latch**.
+3. Once placement finishes, press **Run now**, then press **KILL** while the run is active.
+   The agent aborts active model and browser work. The log records the stop, and the latch
+   blocks new runs and placement until you press **Clear kill latch**.
 
-The same from the command line:
+The same from the command line. Stop the watch process before running these commands:
 
 ```bash
 npx standing-order run            # one run, then stop at approval
@@ -76,19 +77,18 @@ The defaults are `gpt-5-mini` and `claude-haiku-4-5`. A full run with `gpt-5-min
 90 model calls, takes five to six minutes and cost us about $0.06 (the recorded run below:
 87 calls, 5 min 30 s, $0.0545). The offline driver is a
 hand-written script for the three test shops; it exists so that the tests are repeatable and
-the flow can be seen without a key. It goes through the same gate, checks and log, but it is
-not the agent.
+the flow can be seen without a key. It goes through the same gate, checks and log.
 
 ### The recorded run
 
 `traces/2026-11-29-gpt-5-mini-weekly-reorder/` is one complete run with `gpt-5-mini`: the
 trigger, the survey of three shops, the comparison, the cart, the approval and the placed
-order. You can check it and run it again without a key:
+order. You can verify the complete log and replay the part up to approval without a key:
 
 ```bash
 npx standing-order verify traces/2026-11-29-gpt-5-mini-weekly-reorder   # hash chain intact?
 npx standing-order show   traces/2026-11-29-gpt-5-mini-weekly-reorder   # every entry
-npx standing-order replay traces/2026-11-29-gpt-5-mini-weekly-reorder   # sandbox must be running
+npx standing-order replay traces/2026-11-29-gpt-5-mini-weekly-reorder   # start and reset the sandbox first
 ```
 
 `replay` drives a fresh browser through the same shops using the recorded model answers and
@@ -111,9 +111,12 @@ everywhere (a box of 5 reams, a single ream, 10 × 500 g). `sandbox/server.js` i
 ## Tests
 
 ```bash
-npm test          # 25 tests, about two minutes; needs no key and starts its own shops
+npm test          # 25 tests; needs no key and starts its own shops
 npm run traps     # the 20 Trap Pack files against the configured model (or the offline driver)
 ```
+
+If you skipped the Playwright Chromium download, run `BROWSER_CHANNEL=chrome npm test`.
+The test runner reads this setting from the shell environment.
 
 The end-to-end tests cover: stopping at checkout, one approval placing exactly one order, a
 price that changes after approval, a lost reply to the order request, a model that has been
@@ -128,7 +131,7 @@ talked into misbehaving, the kill switch mid-step, and a cart over budget.
 - It reads pages as visible text. It does not look at images, so a price shown only inside a
   picture is not seen.
 - The comparison assumes one currency and one VAT rate per job.
-- The model is not always right. Runs with `gpt-5-mini` sometimes end without an order
+- The model can miss valid listings or run out of steps. Runs with `gpt-5-mini` sometimes end without an order
   because a goal ran out of steps; that is logged, reported and safe, but it is not a
   finished job. Numbers are in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).
 - Approval is one person pressing a button on a page served on localhost. There is no login

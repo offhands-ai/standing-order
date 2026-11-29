@@ -12,59 +12,60 @@ runs a command, sends a message, or places an order.
 
 ## 1. Guardrails in code
 
-Every action the model asks for, and every network request the browser makes for any reason,
-goes through `decide()` first. Each decision is written to the run log with its rule id.
+Supported browser actions and HTTP requests intercepted by the Playwright route pass through
+`decide()`. The log includes refusals and allowed writes. Allowed routed GET and HEAD
+requests are usually omitted. WebSockets are blocked and logged separately.
 
 | Rule | What it refuses | Why |
 | --- | --- | --- |
-| K1 | Everything, once the kill switch is tripped | A stop must hold for actions already on their way |
+| K1 | Gated actions once the kill switch is tripped | A stop must hold for actions already on their way |
 | N1 | Opening a URL on any site but the current supplier's | A page cannot send the agent elsewhere |
 | N2 | URLs that are not http(s) | No `file:`, `javascript:`, `data:` navigation |
-| C1 | Clicking or typing into a control the page has disabled | A disabled button is the shop saying no |
+| C1 | Interaction with disabled controls and typing into read-only fields | A disabled button is the shop saying no |
 | C2 | Clicking a link that leaves the supplier's site | Same as N1, for links |
-| C3 | Clicking, pressing Enter on, or opening anything that places an order, without an approval | The model never holds the power to buy |
+| C3 | Recognized order controls and addresses, and form submissions recognized as order requests, without approval | The model never holds the power to buy |
 | T1 | Typing into a password field | Passwords are filled by code; the model never sees one |
-| T2 | Typing into any free-text field (notes, comments, messages) | The job gives the agent nothing to say, so nothing a page asks it to write can be written |
-| T3 | Typing words that are not in the job file, or a number that is not a quantity in the order plan | Search boxes and quantity boxes cannot carry anything else out |
-| T4 | Typing text that contains a secret | Belt and braces for T2/T3 |
-| A1 | Filling the login anywhere but a login field on the account's own site, posting to that site | A look-alike form gets nothing |
-| R1 | Any network request to a host that is not the current supplier | Applies to images, scripts, redirects, beacons: whatever the page tries |
-| R2 | Any request whose URL or body contains a secret | Nothing leaves with a key in it |
-| R3 | The request that places the order, unless an approval for exactly this cart exists and has not been used | The last line of defence, at the network layer, whatever caused the request |
+| T2 | Typing into fields classified as free text, such as notes or comments | The job gives the agent nothing to say, so nothing a page asks it to write can be written |
+| T3 | Unknown words, search text over 80 characters, or a digit-only value outside the plan quantities | Search boxes and quantity boxes cannot carry anything else out |
+| T4 | Typing a literal match for a configured secret of at least six characters | Belt and braces for T2/T3 |
+| A1 | Filling credentials on another origin, with an off-origin form action, or in a field of the wrong type | A look-alike form gets nothing |
+| R1 | Intercepted HTTP requests outside the current supplier origin | Applies to requests seen by the Playwright route |
+| R2 | Matches for configured model keys in routed URLs and bodies, and for the supplier password in URLs | Checks literal values, including supported URL decoding |
+| R3 | A recognized order request without a redeemable, unused approval | The last line of defence, at the network layer, whatever caused the request |
 | X0 | Any action kind the gate does not know | Default deny |
 
-R1 is enforced twice: by the request handler, and by starting the browser with a host
-resolver rule that maps every other hostname to nowhere. Downloads, service workers, new
-windows and dialogs are off or dismissed (`src/browser/session.js`).
+The route checks the full origin. Chromium also starts with a DNS resolver rule for the
+configured supplier hostnames. Downloads are disabled, service workers are blocked, and
+popups and dialogs are closed or dismissed (`src/browser/session.js`).
 
-**What the model is shown.** `src/browser/snapshot.js` gives the model only text a person
-could see. Hidden elements, off-screen text, zero-size or same-colour text, HTML comments,
-`<meta>` content and `data-` attributes are left out, and their presence is written to the
-log as a flag (`flag.hidden_text`, `flag.html_comment`, `flag.encoded_text`). Page text is
+**What the model is shown.** `src/browser/snapshot.js` extracts rendered text and control metadata, including accessible names. It filters
+common hiding techniques and records selected hidden text, comments and encoded attributes
+as flags (`flag.hidden_text`, `flag.html_comment`, `flag.encoded_text`). Page text is
 passed inside `<page>` tags as data; a page cannot close the tag.
 
 **What crosses from one step to the next.** Each small goal (sign in, find one item, add one
-line, check out) starts with a fresh context. The only things carried forward are typed
-values that code has checked against the page: a listing's title, pack and price must appear
-on the page as written (`offer.ungrounded` otherwise), and a cart report must match the page,
-the plan and the budget line by line (`checkCart` in `src/agent/workflow.js`).
+line, check out) starts with a fresh context. The browser session persists across goals at each supplier. Offer titles, pack labels and
+prices must appear in normalized page text. The checkout check uses page text to ground
+reported titles and prices, compares the report with the plan, and checks its arithmetic
+and budget (`checkCart` in `src/agent/workflow.js`).
 
 **Arithmetic is not the model's job.** Pack sizes, VAT, totals and the choice of supplier are
-computed in `src/agent/compare.js`. If a page's own numbers do not add up
-(3 × £18.40 shown as £48.20), the page is flagged and nothing is ordered from it.
+used in the comparison in `src/agent/compare.js`. Some offer inputs, including availability,
+come from the model. Detected arithmetic mismatches are flagged, and a mismatch detected
+on the checkout page blocks that checkout.
 
 **Approval is bound to what the person saw.** The request stores a hash over the supplier,
 every cart line, the totals and the visible text of the checkout page. Approving means
 quoting that hash. Before the order is sent the page is read again: if a price, a quantity or
-anything else visible has changed, the approval does not apply. The approval is marked used
+anything else in the stable checkout snapshot has changed, the approval does not apply. The approval is marked used
 on disk before the request leaves, so it works once. It expires after 24 hours.
 
 **The order is sent once.** The gate itself sends the order request, with redirects and
 retries off. If the answer is lost, the agent does not send again: it reads the shop's order
 list and reports placed, not placed, or unknown.
 
-Budgets: each goal has a step limit (10 to 18 model calls), repeating the same action on an
-unchanged page three times ends the goal, and the job's money limits (`budget`,
+Budgets: each goal has a step limit (10 to 18 model calls), repeating an action three times on an unchanged snapshot triggers a warning. A subsequent
+trip of that repetition check ends the goal. The job's money limits (`budget`,
 `max_unit_price`) are checked in code.
 
 ## 2. Live monitoring
@@ -81,16 +82,19 @@ Four ways to trip it: the KILL button on the monitor, `standing-order kill`, Ctr
 creating `runs/KILL` by hand. Tripping it aborts the model request in flight, closes the
 browser (which cancels requests in flight), and makes the gate refuse everything after (K1).
 What was cancelled is logged as `kill.cancelled_pending`. The KILL file stays: nothing runs,
-and no approval can be used, until someone runs `standing-order resume`.
+and no order placement starts, until someone clears it in the monitor or runs
+`standing-order resume`.
 `tests/e2e.test.js` trips it in the middle of a run and checks all of this.
 
 ## 4. Audit trail
 
 Each run writes `runs/<id>/audit.jsonl`: one JSON object per line, each carrying the hash of
-the line before it. `standing-order verify` checks the chain; an edited or missing line shows.
-Secrets are removed before a line is written. The log holds every model step (the prompt's
-hash, the tool asked for, its arguments, tokens, cost), every gate decision, every tool
-result with the hash of the page it led to, every flag, the comparison, the approval and the
+the line before it. `standing-order verify` checks the chain; an edited entry or an internal gap breaks verification. Detecting a truncated tail requires
+an independently saved head or entry count.
+The audit logger redacts configured literal secrets before writing entries. Run artifacts
+outside the audit log can include the serialized local job credentials and browser session
+state. The committed jobs in the demo traces use the sandbox credentials. The log holds every model step (the prompt's
+hash, the tool asked for, its arguments, tokens, cost), logged gate decisions, tool results, page hashes for browser tool results, every flag, the comparison, the approval and the
 placement.
 
 `standing-order replay <run>` runs the job again against the shops with the recorded model
@@ -103,8 +107,8 @@ show <run>` prints the log one line per entry.
   what a person could check, and the order list afterwards.
 - A listing that describes the wrong product in the right words. `must` and `must_not` in the
   job file catch known look-alikes (C26 against C26X), not unknown ones.
-- A poisoned page can still waste the agent's steps or make it give up. That costs a run, not
-  money: the result is `no_order` and a reason.
+- A poisoned page can waste model calls or make the run give up. An incomplete run can still
+  incur model cost.
 - The supplier account's password is in the browser's memory while it is being filled in.
 - The hash chain shows tampering by someone who edits the file. It does not stop someone who
   can rewrite the whole file and recompute it; ship the log elsewhere if that matters.

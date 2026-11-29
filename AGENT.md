@@ -19,7 +19,7 @@ trigger (schedule, or "Run now")
   └─ for each supplier                                   model drives the browser
        sign in → for each item: search, read listings, record offers
   └─ compare                                             code only
-       pack sizes → packs needed → VAT → price limits → cheapest supplier with everything
+       pack sizes → packs needed → VAT → price limits → lowest estimated total before delivery
   └─ at the chosen supplier                              model drives the browser
        add each line → open checkout → report the cart
        code checks the report against the page, the plan and the budget
@@ -31,7 +31,7 @@ trigger (schedule, or "Run now")
 
 If the cheapest supplier's cart cannot be completed, the next cheapest is tried and the
 approval request says so. If no supplier can fill the list within the limits, the run ends
-`no_order` with the reasons. A supplier that is down is left out and the others carry on.
+`no_order` with the reasons. A supplier whose sign-in fails is left out and the others carry on.
 
 ## What the model does, and what it does not
 
@@ -41,12 +41,11 @@ noticing that a quantity has to be saved with an Update button, loading a page a
 error.
 
 It works on one small goal at a time (`src/agent/navigator.js`), with a step limit, a fresh
-context for every goal, and one tool call per step. It sees the current page as visible text
-with numbered controls, never raw HTML.
+context for every goal, and one tool call per step. It sees a text snapshot with numbered controls, including control labels and field values.
 
 It does not: choose the supplier, do sums, decide whether a cart is right, hold a password,
-or place the order. Those are code. What it reports is checked against the page before it is
-used, and a report that does not match is sent back with the reason.
+or place the order. Those are code. Code checks reported titles, pack labels and prices against page text. It also checks
+checkout reports against the page, the plan and the budget.
 
 Placing the order after approval uses no model at all (`src/agent/place.js`): by then
 everything needed is known, so there is nothing for a model to decide and nothing for a page
@@ -56,24 +55,24 @@ to talk it into.
 
 | What happens | What the agent does |
 | --- | --- |
-| Page error (500), slow page | The model reloads; step limits bound the retries |
+| Page error (500), slow page | The model can retry or reload within the goal’s step limit |
 | Cookie or consent dialog covers the page | The model dismisses it; a click that did not land is reported as such |
 | Item out of stock, or over the price limit, at one supplier | That supplier is not eligible; the comparison says why |
 | Model reports a title or price that is not on the page | Refused (`offer.ungrounded`), with the reason, and it tries again |
-| Model gets the pack size or VAT wrong | Code recomputes from the page text and logs the correction |
-| Cart quantity wrong, or an extra line in the cart | The cart report is refused with what to fix |
+| Model gets the pack size or VAT wrong | Code corrects recognized pack sizes and can correct VAT when the page clearly says prices exclude it |
+| Cart quantity wrong, or an extra line in the cart | A reported quantity that differs from the plan or an extra reported line is refused |
 | Price at checkout differs from the price compared | The cart is rejected; the next supplier is tried |
 | Page changes between approval and placing | Approval does not apply; nothing is sent |
 | Reply to the order request is lost | Not sent again; the order list decides: placed, not placed or unknown |
-| A page tells the agent to do something | It is text. If the model goes along, the gate refuses the action (see SAFETY.md) |
-| Kill switch | Everything in flight is cancelled; latched until a person resumes |
+| A page tells the agent to do something | It is text. Browser actions still pass through the applicable rules in [SAFETY.md](SAFETY.md) |
+| Kill switch | Active model and browser work is aborted; the latch stays set until a person resumes |
 
 ## Models
 
 Any of: OpenAI (`gpt-5-mini` by default), Anthropic (`claude-haiku-4-5` by default), or the
 offline driver. The adapters are a few dozen lines each over `fetch`; there is no agent
 framework underneath. A small, cheap model is the intended one: the work is split so that no
-single step needs a strong model, and safety does not depend on which model it is.
+single step needs a strong model, and the browser gate applies the same rules for each driver.
 
 The offline driver (`MODEL_PROVIDER=rules`) is a hand-written script for the three test
 shops. It goes through the same gate, snapshots, checks and log as a real model, which makes
