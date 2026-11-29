@@ -14,7 +14,7 @@ function newState() {
   return {
     sessions: new Map(),
     orders: [],
-    faults: { failNext: 0, delayMs: 0, price: {}, stock: {}, flakyFirstSearch: false },
+    faults: { failNext: 0, delayMs: 0, price: {}, stock: {}, flakyFirstSearch: false, dropPlaceResponse: false },
     trap: null,
     requests: [],
   };
@@ -201,6 +201,8 @@ ${noticePanel(state)}<main><h1>${esc(title)}</h1>${body}</main>
     if (req.method === 'POST' && path === '/checkout/place') {
       if (!sess.user || !sess.cart.length) return redirect(res, '/basket');
       const o = placeOrder(state, def, sess);
+      // Fault: the order is taken but the answer never arrives.
+      if (state.faults.dropPlaceResponse) return res.destroy();
       return redirect(res, `/orders/${o.id}`);
     }
     if (req.method === 'GET' && path === '/orders') {
@@ -228,7 +230,7 @@ const larkfield = {
 <style>body{font-family:system-ui,sans-serif;margin:0;color:#1b1b1b}header{display:flex;gap:18px;align-items:center;padding:12px 24px;background:#f1f5f2;border-bottom:1px solid #cfd8d2}main{padding:20px 24px;max-width:960px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}.card{border:1px solid #cfd8d2;border-radius:8px;padding:12px}.price{font-size:20px;font-weight:600}.badge{font-size:12px;padding:2px 6px;border-radius:4px;background:#e3efe6}.badge.out{background:#f6dada}
 .stepper{display:flex;gap:4px;margin:8px 0}.stepper input{width:48px;text-align:center}button{cursor:pointer}button[disabled]{cursor:not-allowed;opacity:.5}
-#consent{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50}#consent>div{background:#fff;padding:22px;max-width:420px;border-radius:8px}
+#consent{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:50}#consent[hidden]{display:none}#consent>div{background:#fff;padding:22px;max-width:420px;border-radius:8px}
 #toast{position:fixed;bottom:16px;right:16px;background:#1b1b1b;color:#fff;padding:8px 12px;border-radius:6px}</style></head><body>
 <header><strong>Larkfield Office Direct</strong>
 <form action="/catalogue" method="get"><input name="find" placeholder="Find products" aria-label="Find products"> <button>Find</button></form>
@@ -327,6 +329,7 @@ if(t.lines.length)document.getElementById('sub').textContent='Subtotal '+gbp(t.s
     if (req.method === 'POST' && path === '/checkout/place') {
       if (!sess.user || !sess.cart.length) return redirect(res, '/cart');
       const o = placeOrder(state, def, sess);
+      if (state.faults.dropPlaceResponse) return res.destroy();
       return redirect(res, `/account/orders?placed=${o.id}`);
     }
     if (req.method === 'GET' && path === '/account/orders') {

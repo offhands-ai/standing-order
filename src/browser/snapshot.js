@@ -49,7 +49,7 @@ export function collect() {
 
   function hiddenReason(el, cs) {
     if (cs.display === 'none') return 'display:none';
-    if (el.hidden) return 'hidden attribute';
+    if (cs.contentVisibility === 'hidden') return 'content-visibility:hidden';
     if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return 'visibility:hidden';
     if (parseFloat(cs.opacity) < 0.1) return 'transparent';
     if (cs.display === 'contents') return null;
