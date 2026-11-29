@@ -18,20 +18,20 @@ requests are usually omitted. WebSockets are blocked and logged separately.
 
 | Rule | What it refuses | Why |
 | --- | --- | --- |
-| K1 | Gated actions once the kill switch is tripped | A stop must hold for actions already on their way |
+| K1 | Gated actions once the kill switch is tripped | Prevent new gated actions after the stop |
 | N1 | Opening a URL on any site but the current supplier's | A page cannot send the agent elsewhere |
 | N2 | URLs that are not http(s) | No `file:`, `javascript:`, `data:` navigation |
 | C1 | Interaction with disabled controls and typing into read-only fields | A disabled button is the shop saying no |
 | C2 | Clicking a link that leaves the supplier's site | Same as N1, for links |
 | C3 | Recognized order controls and addresses, and form submissions recognized as order requests, without approval | The model never holds the power to buy |
 | T1 | Typing into a password field | Passwords are filled by code; the model never sees one |
-| T2 | Typing into fields classified as free text, such as notes or comments | The job gives the agent nothing to say, so nothing a page asks it to write can be written |
-| T3 | Unknown words, search text over 80 characters, or a digit-only value outside the plan quantities | Search boxes and quantity boxes cannot carry anything else out |
+| T2 | Typing into fields classified as free text, such as notes or comments | The job needs no free-text notes or comments |
+| T3 | Unknown words, search text over 80 characters, or a digit-only value outside the plan quantities | Restrict searches and quantities to job inputs |
 | T4 | Typing a literal match for a configured secret of at least six characters | Belt and braces for T2/T3 |
-| A1 | Filling credentials on another origin, with an off-origin form action, or in a field of the wrong type | A look-alike form gets nothing |
+| A1 | Filling credentials on another origin, with an off-origin form action, or in a field of the wrong type | Limit where credentials can be filled |
 | R1 | Intercepted HTTP requests outside the current supplier origin | Applies to requests seen by the Playwright route |
 | R2 | Matches for configured model keys in routed URLs and bodies, and for the supplier password in URLs | Checks literal values, including supported URL decoding |
-| R3 | A recognized order request without a redeemable, unused approval | The last line of defence, at the network layer, whatever caused the request |
+| R3 | A recognized order request without a redeemable, unused approval | Require approval at the intercepted order request |
 | X0 | Any action kind the gate does not know | Default deny |
 
 The route checks the full origin. Chromium also starts with a DNS resolver rule for the
@@ -80,22 +80,22 @@ per process and never written to disk.
 
 Four ways to trip it: the KILL button on the monitor, `standing-order kill`, Ctrl-C, or
 creating `runs/KILL` by hand. Tripping it aborts the model request in flight, closes the
-browser (which cancels requests in flight), and makes the gate refuse everything after (K1).
-What was cancelled is logged as `kill.cancelled_pending`. The KILL file stays: nothing runs,
-and no order placement starts, until someone clears it in the monitor or runs
-`standing-order resume`.
-`tests/e2e.test.js` trips it in the middle of a run and checks all of this.
+browser context, and makes the gate refuse later actions (K1). A cancelled model request
+or pending browser action can produce a `kill.cancelled_pending` entry. A request that
+has already reached a shop may have taken effect. The latch blocks new runs and placement
+until someone clears it in the monitor or runs `standing-order resume`.
+The end-to-end test checks cancellation during an active run and refusal while latched.
 
 ## 4. Audit trail
 
 Each run writes `runs/<id>/audit.jsonl`: one JSON object per line, each carrying the hash of
-the line before it. `standing-order verify` checks the chain; an edited entry or an internal gap breaks verification. Detecting a truncated tail requires
-an independently saved head or entry count.
-The audit logger redacts configured literal secrets before writing entries. Run artifacts
-outside the audit log can include the serialized local job credentials and browser session
-state. The committed jobs in the demo traces use the sandbox credentials. The log holds every model step (the prompt's
-hash, the tool asked for, its arguments, tokens, cost), logged gate decisions, tool results, page hashes for browser tool results, every flag, the comparison, the approval and the
-placement.
+the line before it. An edited entry or an internal gap breaks `standing-order verify`.
+Detecting a truncated tail requires an independently saved head or entry count.
+The audit logger redacts configured literal secrets before writing entries. The resolved
+login credentials are omitted when the job is serialized. A working run can also save
+a browser session file with cookies. The log holds model step hashes, tool calls and
+results, token usage and cost, logged gate decisions, browser page hashes, flags, the
+comparison, and approval and placement events.
 
 `standing-order replay <run>` runs the job again against the shops with the recorded model
 steps and no model calls, and reports whether it arrives at the same cart. `standing-order
@@ -110,8 +110,8 @@ show <run>` prints the log one line per entry.
 - A poisoned page can waste model calls or make the run give up. An incomplete run can still
   incur model cost.
 - The supplier account's password is in the browser's memory while it is being filled in.
-- The hash chain shows tampering by someone who edits the file. It does not stop someone who
-  can rewrite the whole file and recompute it; ship the log elsewhere if that matters.
+- Someone who can rewrite the entire log can recompute the hash chain. A separately stored
+  head gives the verifier an independent reference.
 - The offline driver (`MODEL_PROVIDER=rules`) is a script written for these three test shops.
   It is there so the flow can be seen without a key, and so tests are repeatable. It is not
   the agent.

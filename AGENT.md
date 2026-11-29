@@ -61,8 +61,8 @@ to talk it into.
 | Model reports a title or price that is not on the page | Refused (`offer.ungrounded`), with the reason, and it tries again |
 | Model gets the pack size or VAT wrong | Code corrects recognized pack sizes and can correct VAT when the page clearly says prices exclude it |
 | Cart quantity wrong, or an extra line in the cart | A reported quantity that differs from the plan or an extra reported line is refused |
-| Price at checkout differs from the price compared | The cart is rejected; the next supplier is tried |
-| Page changes between approval and placing | Approval does not apply; nothing is sent |
+| A reported line price at checkout differs from the compared price | The cart is rejected and the next eligible supplier is tried if available |
+| The stable checkout snapshot changes between approval and placing | Approval does not apply; nothing is sent |
 | Reply to the order request is lost | Not sent again; the order list decides: placed, not placed or unknown |
 | A page tells the agent to do something | It is text. Browser actions still pass through the applicable rules in [SAFETY.md](SAFETY.md) |
 | Kill switch | Active model and browser work is aborted; the latch stays set until a person resumes |
@@ -89,9 +89,9 @@ src/agent/navigator.js    the bounded tool loop for one goal
 src/agent/compare.js      pack sizes, VAT, choosing the supplier
 src/agent/place.js        placing an approved order
 src/agent/tools.js        the tool list and the system prompt
-src/browser/session.js    one browser context per supplier; every request goes to the gate
+src/browser/session.js    one browser context per supplier and a request interception gate
 src/browser/snapshot.js   what the model sees of a page, and what is held back and flagged
-src/guard/policy.js       the gate: every rule, in one function
+src/guard/policy.js       the action and request gate
 src/guard/approval.js     approval bound to the cart and the page, usable once
 src/audit/log.js          hash-chained run log, redaction, verification
 src/kill.js               kill switch and latch
