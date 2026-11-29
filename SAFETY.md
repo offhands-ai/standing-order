@@ -32,6 +32,9 @@ requests are usually omitted. WebSockets are blocked and logged separately.
 | R1 | Intercepted HTTP requests outside the current supplier origin | Applies to requests seen by the Playwright route |
 | R2 | Matches for configured model keys in routed URLs and bodies, and for the supplier password in URLs | Checks literal values, including supported URL decoding |
 | R3 | A recognized order request without a redeemable, unused approval | Require approval at the intercepted order request |
+| M1 | Guest order, payment and completion tools | The guest hold has no placement path |
+| M2 | Unknown guest shopping operations | Tool discovery does not grant authority |
+| M3 | Arguments outside the guest cart plan | Reject model-supplied buyer fields and unverified variants |
 | X0 | Any action kind the gate does not know | Default deny |
 
 The route checks the full origin. Chromium also starts with a DNS resolver rule for the
@@ -72,6 +75,28 @@ list and reports placed, not placed, or unknown.
 Budgets: each goal has a step limit (10 to 18 model calls), repeating an action three times on an unchanged snapshot triggers a warning. A subsequent
 trip of that repetition check ends the goal. The job's money limits (`budget`,
 `max_unit_price`) are checked in code.
+
+## Guest shopping through Shop
+
+A single-supplier, single-item job can set `supplier.merchant_protocol` to
+`{ "transport": "shop_cli", "client_path": "/absolute/path/to/shop.mjs", "country": "GB" }`.
+The job needs an exact product title, an integer quantity, a unit-price ceiling and a
+budget in GBP. Set `allow_checkout_entry` in the protocol config if a guest checkout
+may be created from the verified cart when the cart has no handoff URL.
+
+Use an installed [official Shop CLI](https://shop.com/SKILL.md). The guest adapter
+runs with an empty credential directory and sends model-selected operations through
+the gate. It builds request arguments from the job and verified catalog selection.
+The supported transport is Shopify's Shop MCP broker. The gate checks the target
+supplier origin and allows only the configured broker. The vendor client manages
+the underlying HTTP connection and its identity. There is no direct merchant
+HTTP client in this mode.
+
+A separate cart read checks the variant, quantity, price, currency and line total.
+A checkout entry requires a returned checkout ID. Handoff URLs are saved without
+visiting them. Guest runs stop without creating an approval request and are
+excluded from live replay. The guest audit records request names, argument field
+names, gate decisions and the cart readback. It omits free-form model arguments.
 
 ## 2. Live monitoring
 

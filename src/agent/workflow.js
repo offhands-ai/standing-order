@@ -15,6 +15,7 @@ import { publicSupplier } from '../job.js';
 import { pursue } from './navigator.js';
 import { compare, mismatch, unitsFromPack, toPence, gbp, norm } from './compare.js';
 import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
+import { runShopGuest } from '../merchant/shop.js';
 import { writeSummary } from './summary.js';
 
 export const newRunId = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, 'Z')}-${crypto.randomBytes(2).toString('hex')}`;
@@ -90,9 +91,10 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   const meter = new CostMeter(model.name);
   fs.writeFileSync(path.join(runDir, 'job.json'), `${JSON.stringify(job, null, 2)}\n`);
   const rt = { job, model, runDir, runsDir, runId, audit, meter, kill, log, offers: [], sessions: {}, failed: {}, video };
+  const interfaceUsed = job.suppliers[0].merchant_protocol ? 'merchant_protocol:mcp' : 'browser_dom';
   const state = (patch) => writeRunState(runDir, { ...patch, cost: meter.summary() });
   rt.state = state;
-  state({ runId, jobId: job.id, title: job.title, model: model.name, status: 'running', phase: 'starting', startedAt: new Date().toISOString() });
+  state({ runId, jobId: job.id, title: job.title, model: model.name, status: 'running', interface: interfaceUsed, phase: 'starting', startedAt: new Date().toISOString() });
   audit.append('run.start', {
     run: runId,
     job: { id: job.id, budget: job.budget, items: job.items, suppliers: job.suppliers.map(publicSupplier) },
@@ -102,9 +104,14 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
 
   let result;
   try {
-    rt.browser = await launchBrowser({ headless, allowHosts: job.suppliers.map((s) => new URL(s.origin).hostname) });
-    kill.onTrip(() => rt.browser.close().catch(() => {}));
-    result = await main(rt);
+    const supplier = job.suppliers[0];
+    if (supplier.merchant_protocol) {
+      result = await runShopGuest(rt, supplier, makeGateContext({ job, supplier, model, kill }));
+    } else {
+      rt.browser = await launchBrowser({ headless, allowHosts: job.suppliers.map((s) => new URL(s.origin).hostname) });
+      kill.onTrip(() => rt.browser.close().catch(() => {}));
+      result = await main(rt);
+    }
   } catch (err) {
     if (err instanceof KilledError || kill.tripped) {
       // Latched on disk: nothing starts again until a person clears it.
@@ -119,7 +126,11 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
     await rt.browser?.close().catch(() => {});
     if (ownKill) kill.dispose();
   }
-  audit.append('run.end', { status: result.status, reason: result.reason, cost: meter.summary() });
+  result = { interface: interfaceUsed, ...result };
+  audit.append('run.end', {
+    interface: result.interface, transport: result.transport, stage: result.stage,
+    status: result.status, reason: result.reason, cost: meter.summary(),
+  });
   const final = state({ ...result, phase: 'finished', finishedAt: new Date().toISOString() });
   writeSummary(runDir);
   return { runId, runDir, ...final };
@@ -205,7 +216,7 @@ async function main(rt) {
       notes,
     });
     audit.append('approval.requested', { hash: approval.hash, supplier: id, total: filled.cart.total, page_hash: filled.snap.textHash, expires: approval.expiresAt });
-    return { status: 'awaiting_approval', supplier: id, total: filled.cart.total, approval: approval.hash };
+    return { status: 'awaiting_approval', stage: 'final_review', supplier: id, total: filled.cart.total, approval: approval.hash };
   }
   const status = problems.find((p) => p.status === 'access_denied')?.status
     || problems.find((p) => p.status)?.status || 'no_order';

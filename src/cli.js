@@ -106,6 +106,7 @@ async function main() {
     const run = JSON.parse(fs.readFileSync(path.join(runDir, 'run.json'), 'utf8'));
     const a = readApproval(runDir);
     console.log(`\nRun ${run.runId}: ${run.status}${run.reason ? ` (${run.reason})` : ''}`);
+    if (run.interface) console.log(`Interface ${run.interface}${run.transport ? ` (${run.transport})` : ''} · stage ${run.stage || 'none'}`);
     if (run.cost) console.log(`Model calls ${run.cost.calls}, about $${run.cost.usd}`);
     for (const c of run.comparison || []) console.log(`  ${c.supplier.padEnd(26)} ${c.eligible ? gbp(c.estimate) : c.status || 'cannot fill'}${c.reasons?.length ? `  (${c.reasons.join('; ')})` : ''}`);
     if (a) {
@@ -133,7 +134,7 @@ async function main() {
 
     case 'run': {
       const out = await once(armed());
-      return out.status === 'awaiting_approval' || out.status === 'no_order' ? 0 : 1;
+      return ['awaiting_approval', 'checkout_hold', 'no_order'].includes(out.status) ? 0 : 1;
     }
 
     case 'monitor':
@@ -237,6 +238,7 @@ async function main() {
       const from = runDirOf(rest[0]);
       const model = new ReplayModel(path.join(from, 'audit.jsonl'));
       const job = loadJob(path.join(from, 'job.json'));
+      if (job.suppliers.some((supplier) => supplier.merchant_protocol)) throw new Error('merchant guest runs cannot be replayed against a live cart service');
       log(`Replaying ${path.basename(from)} (${model.steps.length} recorded model steps). The shops must be in the state they were in when it started.`);
       const out = await runJob({ job, model, runsDir, headless, video: !!flags.video, kill: armed(), log });
       const r = model.report();

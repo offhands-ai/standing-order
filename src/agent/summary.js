@@ -11,6 +11,7 @@ export function describe(e) {
   const d = e.data || {};
   const act = (a) => {
     if (!a) return '';
+    if (a.kind === 'merchant_tool') return `${a.name} via ${a.url}`;
     if (a.kind === 'request') return `${a.method} ${a.url}`;
     if (a.kind === 'navigate') return `open ${a.url}`;
     if (a.kind === 'type') return `type "${a.text}" into "${a.element?.name}"`;
@@ -26,7 +27,7 @@ export function describe(e) {
     case 'goal.end':
       return `[${d.supplier}] Goal ${d.kind} ended: ${d.status}${d.summary ? `: ${d.summary}` : ''}`;
     case 'model.step':
-      return `[${d.supplier}] step ${d.step}: model chose ${d.tool} ${JSON.stringify(d.args)}  ($${d.cost_usd} so far)`;
+      return `[${d.supplier}] step ${d.step}: model chose ${d.tool}${d.args === undefined ? '' : ' ' + JSON.stringify(d.args)}  ($${d.cost_usd} so far)`;
     case 'tool.result':
       return `[${d.supplier}]   ${d.ok ? 'ok' : 'FAILED'}: ${d.result}`;
     case 'gate.allow':
@@ -88,6 +89,12 @@ export function writeSummary(runDir) {
   else w(`Run log: ${s.chain.entries} entries, chain verified, head \`${s.chain.head.slice(0, 16)}\`.`);
   if (s.start) w(`Job \`${s.start.job.id}\`, budget ${gbp(s.start.job.budget * 100)}, model \`${s.start.model}\`.`);
   if (s.end) w(`Outcome: **${s.end.status}**${s.end.reason ? ` (${s.end.reason})` : ''}. ${s.steps} model calls, about $${s.end.cost?.usd}.`);
+  if (s.end?.interface) w(`Interface \`${s.end.interface}\`, furthest evidenced stage \`${s.end.stage || 'none'}\`.`);
+  const readback = s.log.findLast((event) => event.type === 'merchant.cart_readback')?.data;
+  if (readback) {
+    const line = readback.readback;
+    w(`Independent readback (${readback.verified ? 'matched' : 'mismatch'}): ${line.quantity} × ${line.title}, ${line.currency} ${line.unit_price / 100} each, line total ${line.line_total / 100}.`);
+  }
   w();
   if (s.cmp) {
     w('## Comparison');

@@ -19,6 +19,18 @@ export function loadJob(file, env = process.env) {
       problems.push(`supplier ${s.id}: origin is not a URL`);
       continue;
     }
+    if (s.merchant_protocol) {
+      const config = s.merchant_protocol;
+      const item = job.items?.[0];
+      if (job.suppliers.length !== 1 || job.items?.length !== 1 || config.transport !== 'shop_cli' ||
+          typeof config.client_path !== 'string' || !config.client_path.startsWith('/') ||
+          !/^[A-Z]{2}$/.test(config.country) || !Number.isSafeInteger(item?.quantity) ||
+          !Number.isFinite(item?.max_unit_price) || item.max_unit_price <= 0) {
+        problems.push('Shop guest jobs require one supplier and one item, an absolute client path, country, integer quantity and positive price limit');
+      }
+      Object.defineProperty(s, 'credentials', { value: { username: '', password: '' }, enumerable: false });
+      continue;
+    }
     if (!Array.isArray(s.commit) || !s.commit.length) problems.push(`supplier ${s.id}: list the request(s) that place an order under "commit"`);
     const username = env[s.account?.username_env] || (isLoopback(s.origin) ? TEST_ACCOUNT.email : '');
     const password = env[s.account?.password_env] || (isLoopback(s.origin) ? TEST_ACCOUNT.password : '');
