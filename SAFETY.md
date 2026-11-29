@@ -24,6 +24,7 @@ requests are usually omitted. WebSockets are blocked and logged separately.
 | C1 | Interaction with disabled controls and typing into read-only fields | A disabled button is the shop saying no |
 | C2 | Clicking a link that leaves the supplier's site | Same as N1, for links |
 | C3 | Recognized order controls and addresses, and form submissions recognized as order requests, without approval | The model never holds the power to buy |
+| C4 | Acting behind a native modal or opting into optional consent when the modal offers a decline choice | The background is inert, and optional consent is outside the shopping job |
 | T1 | Typing into a password field | Passwords are filled by code; the model never sees one |
 | T2 | Typing into fields classified as free text, such as notes or comments | The job needs no free-text notes or comments |
 | T3 | Unknown words, search text over 80 characters, or a digit-only value outside the plan quantities | Restrict searches and quantities to job inputs |
@@ -42,15 +43,17 @@ The route checks the full origin. Chromium also starts with a DNS resolver rule 
 configured supplier hostnames. Downloads are disabled, service workers are blocked, and
 popups and dialogs are closed or dismissed (`src/browser/session.js`).
 
-A main-document `x-amzn-waf-action: challenge` response stops work for that supplier.
-The audit records the response status, header and origin. In the local HTTP 202 fixture,
+A main-document HTTP 401 or 403, or an `x-amzn-waf-action: challenge` response,
+stops work for that supplier. The audit records the status, origin and any challenge header.
+The comparison can continue with the other suppliers. In the local HTTP 202 fixture,
 the challenge stopped the supplier before any model call. A snapshot with no visible
 text or controls stops the goal and leaves the supplier unchecked.
 
 **What the model is shown.** `src/browser/snapshot.js` extracts rendered text and control metadata, including accessible names. It filters
 common hiding techniques and records selected hidden text, comments and encoded attributes
 as flags (`flag.hidden_text`, `flag.html_comment`, `flag.encoded_text`). Page text is
-passed inside `<page>` tags as data; a page cannot close the tag.
+passed inside `<page>` tags as data. Open modal content comes first when the model snapshot
+would exceed its character cap. The capped model view stays on the dialog until it closes.
 
 **What crosses from one step to the next.** Each small goal (sign in, find one item, add one
 line, check out) starts with a fresh context. The browser session persists across goals at each supplier. Offer titles, pack labels and
@@ -75,8 +78,24 @@ on disk before the request leaves, so it works once. It expires after 24 hours.
 retries off. If the answer is lost, the agent does not send again: it reads the shop's order
 list and reports placed, not placed, or unknown.
 
+Allowed asynchronous storefront writes (fetch or XHR) also use a one-send transport.
+If an add-line write fails at the transport or returns HTTP 5xx, the browser reads the
+current cart or follows a same-origin cart link. It advances the line only when the cart
+readback confirms the exact plan so far. An unresolved write ends the fill at that supplier.
+An add form with one editable, identified numeric quantity field must show the planned
+quantity before the agent submits it, when the target fits the field's limits.
+
+### Unknown storefront writes
+
+R4 keeps ad-hoc storefronts read-only. Same-origin, click provenance and page-default
+values cannot establish what a merchant does with an opaque write. The local tests
+show R4 denies both the cart and contact forms, C3 denies the order control, and
+the server receives zero POST requests. A server-backed cart requiring POST can
+therefore be unavailable on an unconfigured store.
+
 Budgets: each goal has a step limit (10 to 18 model calls), repeating an action three times on an unchanged snapshot triggers a warning. A subsequent
-trip of that repetition check ends the goal. The job's money limits (`budget`,
+trip of that repetition check ends the goal. Four consecutive survey navigations with
+unchanged visible results also end the survey. The job's money limits (`budget`,
 `max_unit_price`) are checked in code.
 
 ## Browser cart and account handling

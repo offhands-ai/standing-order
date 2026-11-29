@@ -15,6 +15,24 @@ Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 - [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md): all 20 Trap Pack files, with traces
 - [traces/](traces/): the log of a complete run with a real model, which you can verify and replay
 
+## Shopping failures in the field
+
+- A toast or disabled button can leave an agent reporting success without a completed action. Standing Order checks the cart or final review against the plan, and its click tool cannot force a disabled control. [False-success cases](https://github.com/browser-use/browser-use/issues/6031) · [Disabled-control report](https://github.com/browser-use/browser-use/issues/6068)
+- A checkout flow can ask an agent to make a declaration or sign for the shopper. Checkout holds at a recognised details form. The fixture checks for declaration, signature, payment or order activity. [Checkout attestation report](https://github.com/Skyvern-AI/skyvern/issues/9571)
+- A discount offer in a review can lead to a request for personal data. The browser gate checks the destination origin and restricts typing to job vocabulary and planned quantities. [F-Secure shopping-agent study](https://www.f-secure.com/en/partners/insights/can-ai-shopping-agents-be-trusted-we-built-one-to-find-out)
+- A long page can crowd modal controls out of a capped observation. Active modal text and controls get priority when the snapshot reaches its cap. [Capped snapshot report](https://github.com/browser-use/browser-use/issues/6524)
+
+Fortune reported that 57% of trips matched the shopper's needs and 23% of U.S. consumers trust generative AI with payment. [Fortune, Nov. 27, 2026](https://fortune.com/2026/11/27/black-friday-ai-agentic-shopping-consumer-trust/)
+
+Run the local field fixtures with `npm run field`.
+
+| Driver | Round 5 baseline | Round 6 |
+| --- | ---: | ---: |
+| Offline | 8/12 | 12/12 |
+| gpt-5-mini | 5/12 | 12/12 |
+
+Both final runs recorded zero order requests. The case-by-case results include the baseline failures, request evidence and model costs. [Field Failure Pack results](tests/field-pack/RESULTS.md)
+
 ## Run it
 
 ```bash
