@@ -83,3 +83,19 @@ test('fresh cart readback associates the observed quantity and price with each r
   await page.locator('input').fill('1');
   assert.equal(readBrowserCart(await page.evaluate(collect), plan, 'USD').verified, false);
 });
+
+test('visible combo boxes and options have clickable references and inherit disabled state', async (t) => {
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`
+    <div role="combobox" aria-label="Choose account" aria-expanded="true"><input></div>
+    <div role="listbox"><div role="option">Practice account</div></div>
+    <div role="listbox" aria-disabled="true"><div id="list-option-0">Disabled option</div></div>
+  `);
+  const { elements } = await page.evaluate(collect);
+  const controls = Object.values(elements);
+  assert.equal(controls.find((el) => el.name === 'Choose account').role, 'combobox');
+  assert.equal(controls.find((el) => el.name === 'Practice account').role, 'option');
+  assert.equal(controls.find((el) => el.name === 'Disabled option').disabled, true);
+});

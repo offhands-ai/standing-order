@@ -293,6 +293,7 @@ function loop(rt, session, supplier) {
     account: supplier.credentials,
     onStep: async (s) => {
       rt.state({ step: s });
+      if (s.goal === 'sign_in') return;
       await session.page.screenshot({ path: live, type: 'jpeg', quality: 55 }).catch(() => {});
     },
   };
@@ -339,7 +340,9 @@ async function survey(rt, supplier) {
 async function signIn(base, supplier) {
   const signIn = await pursue({
     ...base,
-    goal: goals.signIn(supplier),
+    goal: supplier.account && !new URL(supplier.origin).hostname.match(/^(127\.0\.0\.1|localhost|\[::1\])$/)
+      ? { ...goals.signIn(supplier), text: goals.signIn(supplier).text + ' Use fill_credential only for actual login text fields. If this page offers an account or password list, click to open it and click its matching option, or use select for a native list. The configured password option is masked in observations.' }
+      : goals.signIn(supplier),
     tools: [...BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL],
     handlers: {
       done: async (args, snap) => {
@@ -518,7 +521,7 @@ export function checkCart(rt, supplier, choice, args, snap) {
   const lines = Array.isArray(args.lines) ? args.lines : [];
   const amounts = observedAmounts(snap.stable, currency);
   const shown = (amount) => amounts.has(amount);
-  const cart = { ...(rt.job.currency ? { currency } : {}), lines: [], subtotal: minor(args.subtotal), delivery: minor(args.delivery || 0), vat: minor(args.vat || 0), total: minor(args.total) };
+  const cart = { ...(currency !== 'GBP' ? { currency } : {}), lines: [], subtotal: minor(args.subtotal), delivery: minor(args.delivery || 0), vat: minor(args.vat || 0), total: minor(args.total) };
   if ([cart.subtotal, cart.total, cart.delivery, cart.vat].some((n) => n === undefined)) return { ok: false, reason: 'cart amounts must use the job currency precision' };
   for (const l of lines) {
     const line = { title: String(l.title || '').trim(), pack: String(l.pack || '').trim(), quantity: Number(l.quantity), unit_price: minor(l.unit_price), line_total: minor(l.line_total) };

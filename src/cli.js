@@ -136,7 +136,7 @@ async function main() {
 
     case 'run': {
       const out = await once(armed());
-      return ['awaiting_approval', 'checkout_hold', 'cart_verified', 'no_order'].includes(out.status) ? 0 : 1;
+      return ['awaiting_approval', 'checkout_hold', 'cart_verified', 'account_required', 'order_control_blocked', 'no_order'].includes(out.status) ? 0 : 1;
     }
 
     case 'monitor':

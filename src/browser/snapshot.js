@@ -96,6 +96,9 @@ export function collect() {
     else if (tag === 'a' && cs.cursor === 'pointer' && nameOf(el)) role = 'button';
     else if (tag === 'button' || (tag === 'input' && ['submit', 'button', 'reset', 'image'].includes(type))) role = 'button';
     else if (tag === 'input' && ['checkbox', 'radio'].includes(type)) role = type;
+    else if (type !== 'password' && (['combobox', 'listbox', 'option'].includes(roleAttr) ||
+      (tag === 'input' && el.getAttribute('aria-autocomplete') === 'list'))) role = roleAttr || 'combobox';
+    else if (el.parentElement && /(?:^|-)option-\d+$/.test(el.id) && !el.matches('input,textarea,select')) role = 'option';
     else if (tag === 'input' && type !== 'hidden') role = type === 'password' ? 'password' : type === 'number' ? 'number' : 'textbox';
     else if (tag === 'textarea') role = 'textarea';
     else if (tag === 'select') role = 'select';
@@ -110,12 +113,12 @@ export function collect() {
       formAction = new URL(el.getAttribute('formaction') || form.getAttribute('action') || location.href, location.href).href;
       formMethod = (el.getAttribute('formmethod') || form.getAttribute('method') || 'GET').toUpperCase();
     }
-    const disabled = !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled]') || cs.pointerEvents === 'none');
+    const disabled = !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled], [aria-disabled=true]') || cs.pointerEvents === 'none');
     const meta = {
       tag,
       type: tag === 'button' ? type || (form ? 'submit' : 'button') : type,
       role,
-      name: nameOf(el).slice(0, 120),
+      name: role === 'listbox' && !el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby') ? '' : nameOf(el).slice(0, 120),
       disabled,
       readOnly: !!el.readOnly,
       href: role === 'link' ? el.href : null,
@@ -135,6 +138,7 @@ export function collect() {
     else if (meta.role === 'select') {
       s += ` value="${clean(el.selectedOptions[0]?.text)}" options=${JSON.stringify([...el.options].slice(0, 12).map((o) => clean(o.text)))}`;
     }
+    if (meta.role === 'combobox' && el.hasAttribute('aria-expanded')) s += el.getAttribute('aria-expanded') === 'true' ? ' expanded' : ' collapsed';
     if (meta.disabled) s += ' disabled';
     return `${s}]`;
   }
@@ -179,7 +183,7 @@ export function collect() {
       el.setAttribute('data-so-ref', ref);
       elements[ref] = meta;
       cur += ` ${render(ref, meta, el)} `;
-      if (meta.role === 'link' || meta.role === 'button' || meta.role === 'select' || meta.role === 'textarea') {
+      if (meta.role === 'link' || meta.role === 'button' || meta.role === 'select' || meta.role === 'textarea' || meta.role === 'option') {
         // The name already carries the visible text; the label of a field is ordinary text nearby.
         if (cell) cur += ' | ';
         if (block) flush();

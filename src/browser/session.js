@@ -141,6 +141,14 @@ export class SupplierSession {
     if (this.accessFailure) throw this.accessFailure;
   }
 
+  maskSecrets(value) {
+    for (const key of this.gate.ctx.secrets?.model || []) {
+      if (key) value = value.replaceAll(key, '[redacted]');
+    }
+    const password = this.gate.ctx.secrets?.supplierPassword;
+    return password ? value.replaceAll(password, '[configured password option]') : value;
+  }
+
   /** Read the page as a person would see it and record anything that was there but not visible. */
   async snapshot() {
     this.kill.throwIfTripped();
@@ -157,7 +165,9 @@ export class SupplierSession {
       }
     }
     this.assertAccess();
-    snap.text = renderForModel(snap);
+    snap.lines = snap.lines.map((line) => this.maskSecrets(line));
+    snap.title = this.maskSecrets(snap.title);
+    snap.text = this.maskSecrets(renderForModel(snap));
     snap.stable = stableText(snap);
     snap.textHash = sha256(snap.stable);
     this.snap = snap;
@@ -191,7 +201,7 @@ export class SupplierSession {
     const meta = this.element(ref);
     const now = await this.locator(ref)
       .evaluate((el) => ({
-        disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled]') || getComputedStyle(el).pointerEvents === 'none'),
+        disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled], [aria-disabled=true]') || getComputedStyle(el).pointerEvents === 'none'),
         name: (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120),
       }))
       .catch(() => null);
@@ -224,12 +234,12 @@ export class SupplierSession {
     try {
       const result = await this.#act(tool, args, extra);
       this.assertAccess();
-      return result;
+      return this.maskSecrets(result);
     } catch (err) {
       if (this.kill.tripped) throw new KilledError(this.kill.tripped.by);
       this.assertAccess();
       if (err instanceof ToolError) throw err;
-      throw new ToolError(friendly(err));
+      throw new ToolError(this.maskSecrets(friendly(err)));
     } finally {
       this.pending = null;
     }
@@ -274,9 +284,19 @@ export class SupplierSession {
       }
       case 'select': {
         const el = await this.live(args.ref);
-        must(this.gate.check({ kind: 'select', ref: args.ref, element: el, option: String(args.option) }));
-        await this.locator(args.ref).selectOption({ label: String(args.option) });
-        return `selected "${args.option}"`;
+        const option = String(args.option);
+        const url = this.page.url();
+        must(this.gate.check({ kind: 'select', ref: args.ref, element: el, option, pageUrl: url }));
+        if (el.role !== 'select') throw new ToolError('open custom lists with click, then click a visible option');
+        const password = this.gate.ctx.secrets?.supplierPassword;
+        const choices = await this.locator(args.ref).evaluate((select) => [...select.options]
+          .map(({ label, disabled, index, parentElement }) => ({ label, disabled: disabled || !!parentElement.closest('optgroup[disabled]'), index })));
+        const matches = choices.filter((choice) => !choice.disabled &&
+          (password && choice.label === password ? '[configured password option]' : choice.label.trim()) === option);
+        if (matches.length !== 1) throw new ToolError('choose one enabled option by its displayed label');
+        await this.locator(args.ref).selectOption({ index: matches[0].index });
+        await this.settle();
+        return `selected "${option}"`;
       }
       case 'fill_credential': {
         const el = await this.live(args.ref);

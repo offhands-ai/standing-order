@@ -154,11 +154,17 @@ export function decide(action, ctx) {
     case 'select': {
       const el = action.element;
       if (el.disabled) return deny('C1', 'the page has disabled this control');
+      if (originOf(action.pageUrl) !== supplier.origin || (el.formAction && originOf(el.formAction) !== supplier.origin)) {
+        return deny('A1', 'the list must belong to this supplier');
+      }
+      if (isCommitControl(el, supplier) && !ctx.approval) return deny('C3', 'this control places the order, and no approval exists for it');
       return allow('C0', 'choosing an option the page offers');
     }
 
     case 'credential': {
       const el = action.element;
+      if (el.disabled || el.readOnly) return deny('C1', 'the page has disabled this field');
+      if (['combobox', 'listbox', 'select', 'option'].includes(el.role)) return deny('A1', 'choose a listed option rather than filling this control');
       if (originOf(action.pageUrl) !== supplier.origin) return deny('A1', 'not on the supplier site this account belongs to');
       if (el.formAction && originOf(el.formAction) !== supplier.origin) return deny('A1', 'this form posts to another site');
       if (action.field === 'password' && !el.isPassword) return deny('A1', 'the password only goes into a password field');
