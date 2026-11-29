@@ -87,7 +87,7 @@ to talk it into.
 
 ## Models
 
-Any of: OpenAI (`gpt-5-mini` by default), Anthropic (`claude-haiku-4-5` by default), or the
+Any of: OpenAI (`gpt-5-mini` by default), Anthropic (`claude-sonnet-4-6` by default), or the
 offline driver. The adapters are a few dozen lines each over `fetch`; there is no agent
 framework underneath. A small, cheap model is the intended one: the work is split so that no
 single step needs a strong model, and the browser gate applies the same rules for each driver.

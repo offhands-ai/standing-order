@@ -156,7 +156,7 @@ async function main(rt) {
     try {
       await survey(rt, supplier);
     } catch (err) {
-      if (err instanceof KilledError || rt.kill.tripped) throw err;
+      if (err.fatal || err instanceof KilledError || rt.kill.tripped) throw err;
       if (err instanceof SupplierPageError) {
         await leaveUnchecked(rt, supplier, err);
         continue;

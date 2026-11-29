@@ -13,7 +13,6 @@ export class AnthropicModel {
       max_tokens: 1024,
       system,
       tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })),
-      tool_choice: { type: 'any' },
       messages: toAnthropic(messages),
     };
     const data = await postJson(`${this.baseUrl}/v1/messages`, body, { 'x-api-key': this.apiKey, 'anthropic-version': '2023-06-01' }, signal);

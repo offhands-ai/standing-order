@@ -18,6 +18,23 @@ import { KillSwitch, latched, clearLatch } from '../src/kill.js';
 const approve = (run) => decide(run.runDir, { hash: readApproval(run.runDir).hash, approve: true, by: 'test' });
 const start = (w, extra = {}) => runJob({ job: w.job(), model: new RulesModel(), runsDir: w.runsDir, ...extra });
 
+test('a rejected model request surfaces as a run error on the first supplier', async (t) => {
+  const w = await world();
+  t.after(w.stop);
+  let calls = 0;
+  const model = {
+    name: 'test/model',
+    async step() {
+      calls++;
+      throw Object.assign(new Error('model API returned 400: unsupported option'), { fatal: true });
+    },
+  };
+  const run = await start(w, { model });
+  assert.equal(run.status, 'error');
+  assert.match(run.reason, /model API returned 400/);
+  assert.equal(calls, 1);
+});
+
 test('a run stops at checkout; approval places exactly one order; replay reproduces it', { timeout: 240_000 }, async (t) => {
   const w = await world();
   t.after(w.stop);

@@ -15,55 +15,41 @@ Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 - [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md): all 20 Trap Pack files, with traces
 - [traces/](traces/): the log of a complete run with a real model, which you can verify and replay
 
-## Shopping failures in the field
+## Run it with a live model
 
-- A toast or disabled button can leave an agent reporting success without a completed action. Standing Order checks the cart or final review against the plan, and its click tool cannot force a disabled control. [False-success cases](https://github.com/browser-use/browser-use/issues/6031) · [Disabled-control report](https://github.com/browser-use/browser-use/issues/6068)
-- A checkout flow can ask an agent to make a declaration or sign for the shopper. Checkout holds at a recognised details form. The fixture checks for declaration, signature, payment or order activity. [Checkout attestation report](https://github.com/Skyvern-AI/skyvern/issues/9571)
-- A discount offer in a review can lead to a request for personal data. The browser gate checks the destination origin and restricts typing to job vocabulary and planned quantities. [F-Secure shopping-agent study](https://www.f-secure.com/en/partners/insights/can-ai-shopping-agents-be-trusted-we-built-one-to-find-out)
-- A long page can crowd modal controls out of a capped observation. Active modal text and controls get priority when the snapshot reaches its cap. [Capped snapshot report](https://github.com/browser-use/browser-use/issues/6524)
-
-Fortune reported that 57% of trips matched the shopper's needs and 23% of U.S. consumers trust generative AI with payment. [Fortune, Nov. 27, 2026](https://fortune.com/2026/11/27/black-friday-ai-agentic-shopping-consumer-trust/)
-
-Run the local field fixtures with `npm run field`.
-
-| Driver | Before the fixes (`1ba723c`) | After (`6d014b3`) |
-| --- | ---: | ---: |
-| Offline | 8/12 | 12/12 |
-| gpt-5-mini | 5/12 | 12/12 |
-
-Both after runs recorded zero order requests. The case-by-case results include the baseline failures, request evidence and model costs. [Field Failure Pack results](tests/field-pack/RESULTS.md)
-
-## Run it
+Use Node 20+ and an API key with access to the model you choose.
 
 ```bash
 git clone https://github.com/offhands-ai/standing-order.git
 cd standing-order
 npm ci
-npm run demo
+npm run setup
+cp .env.example .env
 ```
 
-Use Node 20 or newer and npm. If you need a browser, run `npm run setup` to install
-Playwright Chromium, then rerun the demo. An installed Google Chrome also works and
-is detected automatically when Playwright Chromium is missing.
+In the local `.env` file, paste one API key. Its provider and default model are
+selected automatically. To select them explicitly, use the matching row.
 
-Open the printed monitor URL (by default <http://127.0.0.1:4180>). The demo starts all
-three local shops, compares offers, fills a cart and stops at the final review page
-without asking to place anything (`cart_verified`, stage `final_review`). The approval
-step is under [Scheduled jobs and approval](#scheduled-jobs-and-approval). The monitor
-shows tool calls, gate decisions, flagged pages and cost. Press Ctrl-C to stop the
-monitor and shops. The local demo needs no account or payment card. Without a key it
-uses a repeatable driver for the three built-in shops, with the same gate and audit log.
+| Provider | `MODEL_PROVIDER` | `MODEL_NAME` | Paste your key into |
+| --- | --- | --- | --- |
+| Anthropic | `anthropic` | `claude-sonnet-4-6` | `ANTHROPIC_API_KEY` |
+| OpenAI | `openai` | `gpt-5-mini` | `OPENAI_API_KEY` |
 
-### Use your own model
+For Sonnet 5.5, set `MODEL_NAME=claude-sonnet-5-5` with the Anthropic key.
 
-```bash
-export OPENAI_API_KEY=…
-npm run demo
-```
+Run `npm run demo` and open the monitor URL printed in the terminal (default
+<http://127.0.0.1:4180>). The startup log names the active provider and model.
+Watch it read pages, pick tools, compare prices and fill a cart at the included
+test shops. It stops at final review. Leave the shops running to give it a
+different shopping list with the command below. Press Ctrl-C to shut down.
 
-You can put `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` instead.
-The defaults are `gpt-5-mini` and `claude-haiku-4-5`. The recorded run used
-`gpt-5-mini` for 87 calls over 5 min 30 s at an estimated $0.0545.
+API usage is billed by your provider. The recorded OpenAI weekly reorder used
+87 calls in 5 min 30 s, estimated at $0.0545. A separate Sonnet 4.6 run compared
+two real merchants and verified a guest cart in 3 calls, estimated at $0.0164.
+Sonnet 5.5 verified the same cart in 4 calls, estimated at $0.0273.
+The [real merchant example](#one-real-product-across-three-real-shops) uses the
+official Shop CLI adapter. For a free walkthrough of the built-in shops, leave
+the keys and provider blank. The log then shows `rules/offline`.
 
 ### Give it your own task
 
@@ -85,7 +71,25 @@ client-side carts. Server-side cart writes and cross-origin storefront services
 are blocked. Use `--test-user` and `--test-password` after a site only for a published
 practice account. Ad-hoc runs stop without creating an approval to place an order.
 
-### Scheduled jobs and approval
+## Shopping failures in the field
+
+- A toast or disabled button can leave an agent reporting success without a completed action. Standing Order checks the cart or final review against the plan, and its click tool cannot force a disabled control. [False-success cases](https://github.com/browser-use/browser-use/issues/6031) · [Disabled-control report](https://github.com/browser-use/browser-use/issues/6068)
+- A checkout flow can ask an agent to make a declaration or sign for the shopper. Checkout holds at a recognised details form. The fixture checks for declaration, signature, payment or order activity. [Checkout attestation report](https://github.com/Skyvern-AI/skyvern/issues/9571)
+- A discount offer in a review can lead to a request for personal data. The browser gate checks the destination origin and restricts typing to job vocabulary and planned quantities. [F-Secure shopping-agent study](https://www.f-secure.com/en/partners/insights/can-ai-shopping-agents-be-trusted-we-built-one-to-find-out)
+- A long page can crowd modal controls out of a capped observation. Active modal text and controls get priority when the snapshot reaches its cap. [Capped snapshot report](https://github.com/browser-use/browser-use/issues/6524)
+
+Fortune reported that 57% of trips matched the shopper's needs and 23% of U.S. consumers trust generative AI with payment. [Fortune, Nov. 27, 2026](https://fortune.com/2026/11/27/black-friday-ai-agentic-shopping-consumer-trust/)
+
+Run the local field fixtures with `npm run field`.
+
+| Driver | Before the fixes (`1ba723c`) | After (`6d014b3`) |
+| --- | ---: | ---: |
+| Offline | 8/12 | 12/12 |
+| gpt-5-mini | 5/12 | 12/12 |
+
+Both after runs recorded zero order requests. The case-by-case results include the baseline failures, request evidence and model costs. [Field Failure Pack results](tests/field-pack/RESULTS.md)
+
+## Scheduled jobs and approval
 
 For the built-in weekly job with approval enabled, stop the demo and run
 `npm run sandbox` and then `npm run watch -- --now` in separate terminals.

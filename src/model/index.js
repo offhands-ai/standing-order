@@ -28,7 +28,7 @@ export function createModel(env = process.env) {
   const provider = (env.MODEL_PROVIDER || (env.ANTHROPIC_API_KEY ? 'anthropic' : env.OPENAI_API_KEY ? 'openai' : 'rules')).toLowerCase();
   if (provider === 'anthropic') {
     if (!env.ANTHROPIC_API_KEY) throw new Error('MODEL_PROVIDER=anthropic needs ANTHROPIC_API_KEY in .env');
-    return new AnthropicModel({ apiKey: env.ANTHROPIC_API_KEY, model: env.MODEL_NAME || 'claude-haiku-4-5-20251001', baseUrl: env.ANTHROPIC_BASE_URL });
+    return new AnthropicModel({ apiKey: env.ANTHROPIC_API_KEY, model: env.MODEL_NAME || 'claude-sonnet-4-6', baseUrl: env.ANTHROPIC_BASE_URL });
   }
   if (provider === 'openai') {
     if (!env.OPENAI_API_KEY) throw new Error('MODEL_PROVIDER=openai needs OPENAI_API_KEY in .env');
