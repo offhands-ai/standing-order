@@ -58,6 +58,8 @@ const HELP = `Standing Order: the weekly supplier reorder, done unattended, stop
   standing-order verify [run]            check the run log's hash chain
   standing-order replay <run>            run again from the recorded model steps, no model calls
 
+<run> is a run id under runs/, or a path such as traces/2026-11-29-gpt-5-mini-weekly-reorder.
+
 Options: --job <file> (default jobs/weekly-reorder.json)   --runs <dir> (default runs)
          --headed (show the browser)   --video   --port <n> (monitor, default 4180)
          --every <minutes> (watch: repeat on an interval instead of the weekly schedule)`;
@@ -71,6 +73,8 @@ async function main() {
   const headless = !flags.headed;
   const log = (line) => console.log(`${new Date().toISOString().slice(11, 19)}  ${line}`);
   const runDirOf = (id) => {
+    // A path works too, so the runs kept under traces/ can be shown, verified and replayed.
+    if (id && fs.existsSync(path.join(id, 'audit.jsonl'))) return path.resolve(id);
     const run = id && id !== 'latest' ? id : latestRun(runsDir);
     if (!run || !fs.existsSync(path.join(runsDir, run))) throw new Error(run ? `no run ${run} in ${runsDir}` : `no runs in ${runsDir} yet`);
     return path.join(runsDir, run);

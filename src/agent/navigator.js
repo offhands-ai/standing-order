@@ -72,7 +72,8 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       messages.push({ role: 'user', content: 'Call exactly one tool.' });
       continue;
     }
-    call.id ||= `call_${++id}`;
+    // Our own ids, not the provider's random ones, so a replay sees the same transcript.
+    call.id = `call_${++id}`;
     messages.push({ role: 'assistant', toolCall: call, text: res.text });
     const reply = (content, page) => messages.push({ role: 'tool', id: call.id, content, page });
 
