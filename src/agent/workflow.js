@@ -390,7 +390,8 @@ async function openWithRetry(session, url, tries = 3) {
 function recordOffer(rt, supplier, item, found) {
   return async (args, snap) => {
     const page = norm(snap.stable);
-    const title = String(args.title || '').trim();
+    // The page text marks a heading with leading "#"s; that mark is ours, not the shop's wording.
+    const title = String(args.title || '').trim().replace(/^#{1,6}\s+/, '');
     const pack = String(args.pack || '').trim();
     const priceText = String(args.price_text || '').trim();
     for (const [label, v] of [['title', title], ['pack', pack], ['price_text', priceText]]) {

@@ -145,7 +145,8 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       continue;
     }
     const out = await handler(call.args, snap);
-    audit.append('tool.result', { supplier, tool: call.name, ok: !out.reply || !!out.accepted, result: out.reply || out.note || 'accepted' });
+    const refused = out.final && out.status && out.status !== 'done';
+    audit.append('tool.result', { supplier, tool: call.name, ok: refused ? false : !out.reply || !!out.accepted, result: out.reply || out.note || (refused ? `Not accepted: ${out.reason || out.status}` : 'accepted') });
     if (out.final) return end(out.status || 'done', { value: out.value, reason: out.reason, summary: out.note, steps: step });
     reply(out.reply, out.withPage ? snap.text : undefined);
   }
