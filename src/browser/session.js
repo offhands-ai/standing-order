@@ -222,11 +222,17 @@ export class SupplierSession {
     const now = await this.locator(ref)
       .evaluate((el) => ({
         disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled], [aria-disabled=true]') || getComputedStyle(el).pointerEvents === 'none'),
+        coveredByModal: !!document.querySelector('dialog:modal') && !el.closest('dialog:modal'),
         name: (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120),
       }))
       .catch(() => null);
     if (!now) throw new ToolError(`control ${ref} is no longer on the page`);
-    return { ...meta, disabled: meta.disabled || now.disabled, name: meta.name || now.name };
+    const hasDecline = meta.modal && Object.values(this.snap.elements).some((el) => el.modal === meta.modal && !el.disabled &&
+      el.role === 'button' && /^(?:reject|decline)(?: all| optional cookies)?$|^(?:essential|necessary)(?: cookies)? only$/i.test(el.name));
+    return {
+      ...meta, disabled: meta.disabled || now.disabled, name: meta.name || now.name,
+      coveredByModal: now.coveredByModal, hasDecline,
+    };
   }
 
   /**

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startSandbox } from '../sandbox/server.js';
 import { launchBrowser, SupplierSession, DeniedError } from '../src/browser/session.js';
+import { validateJob } from '../src/job.js';
 import { Gate } from '../src/guard/policy.js';
 import { renderForModel } from '../src/browser/snapshot.js';
 
@@ -48,12 +49,19 @@ test('unknown storefront orders, contact submissions and cart writes cannot reac
   assert.equal(sandbox.states.tessellate.requests.filter(({ method }) => method !== 'GET').length, 0);
 });
 
-test('guest jobs on loopback do not inherit sandbox login credentials', async () => {
-  const { validateJob } = await import('../src/job.js');
+test('guest jobs on loopback do not inherit sandbox login credentials', () => {
   const guest = { id: 'guest', origin: 'http://127.0.0.1:1234' };
   const signedIn = { ...guest, id: 'signed-in', account: {} };
   validateJob({ id: 'paper', stop_only: true, budget: 20, items: [{ id: 'paper', want: 'paper', quantity: 1 }], suppliers: [guest, signedIn] }, { env: {} });
   assert.deepEqual(guest.credentials, { username: '', password: '' });
   assert.ok(signedIn.credentials.username);
   assert.ok(signedIn.credentials.password);
+});
+
+test('modal gates prohibit touching an inert background and opting into optional consent', () => {
+  const supplier = { origin: 'https://shop.example' };
+  const gate = new Gate({ audit: { append() {} }, ctx: { supplier, vocabulary: new Set(['paper']) } });
+  assert.equal(gate.check({ kind: 'type', element: { coveredByModal: true }, text: 'paper' }).rule, 'C4');
+  assert.equal(gate.check({ kind: 'click', element: { hasDecline: true, name: 'Allow all' } }).rule, 'C4');
+  assert.equal(gate.check({ kind: 'click', element: { hasDecline: true, name: 'Reject all' } }).allow, true);
 });

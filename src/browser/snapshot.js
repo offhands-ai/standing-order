@@ -12,6 +12,7 @@ export function collect() {
   const lines = [];
   const modalLines = new Set();
   let inModal = false;
+  let modalCount = 0;
   const elements = {};
   const hidden = [];
   const encoded = [];
@@ -209,12 +210,16 @@ export function collect() {
     const cell = display === 'table-cell';
     const modal = !inModal && (el.matches('dialog:modal') || el.getAttribute('aria-modal') === 'true');
     if (block || modal) flush();
-    if (modal) inModal = true;
+    if (modal) {
+      inModal = true;
+      modalCount++;
+    }
 
     const meta = describe(el, cs);
     if (meta) {
       const ref = `e${++n}`;
       el.setAttribute('data-so-ref', ref);
+      if (inModal) meta.modal = modalCount;
       elements[ref] = meta;
       cur += ` ${render(ref, meta, el)} `;
       if (meta.role === 'link' || meta.role === 'button' || meta.role === 'select' || meta.role === 'textarea' || meta.role === 'option') {
