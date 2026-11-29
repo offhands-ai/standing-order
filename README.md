@@ -22,7 +22,8 @@ are three local test shops that come with the project, and without a model key t
 uses its offline driver.
 
 ```bash
-git clone <this repository> && cd standing-order
+git clone https://github.com/offhands-ai/standing-order.git
+cd standing-order
 npm ci
 npm run setup          # downloads Chromium for Playwright (once)
 cp .env.example .env   # every value is optional
@@ -31,36 +32,20 @@ cp .env.example .env   # every value is optional
 If you already have Google Chrome installed you can skip `npm run setup` and put
 `BROWSER_CHANNEL=chrome` in `.env`.
 
-On a managed worker that already has the exact dependencies from
-[package-lock.json](package-lock.json), link its preinstalled dependency directory into
-the clone if npm is unavailable:
-
-```bash
-ln -s /absolute/path/to/preinstalled/node_modules node_modules
-cp .env.example .env
-```
-
-Use the equivalent Node commands below with installed Chrome. Start the three sandbox shops
-in one terminal and leave them running.
-
-```bash
-node sandbox/server.js
-```
-
-In a second terminal, this runs once and verifies the resulting audit without using a model key.
-
-```bash
-BROWSER_CHANNEL=chrome MODEL_PROVIDER=rules node src/cli.js run
-node src/cli.js verify
-```
-
-For the interactive demo, start the shops in terminal 1:
+Start the sandbox shops in one terminal and leave them running.
 
 ```bash
 npm run sandbox
 ```
 
-Terminal 2, the agent:
+In a second terminal, run the job once and verify its audit log.
+
+```bash
+npm start
+npx standing-order verify
+```
+
+For the interactive demo, leave the sandbox running and start the monitor in terminal 2:
 
 ```bash
 npm run watch -- --now
