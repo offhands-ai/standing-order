@@ -1,0 +1,36 @@
+// Loading and checking the job file: what to buy, where, and within what limits.
+
+import fs from 'node:fs';
+import { TEST_ACCOUNT } from '../sandbox/shops.js';
+
+const isLoopback = (origin) => /^(127\.0\.0\.1|localhost|\[::1\])$/.test(new URL(origin).hostname);
+
+export function loadJob(file, env = process.env) {
+  const job = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const problems = [];
+  if (!job.id) problems.push('id is missing');
+  if (!(job.budget > 0)) problems.push('budget must be a positive number');
+  if (!Array.isArray(job.suppliers) || !job.suppliers.length) problems.push('at least one supplier is needed');
+  if (!Array.isArray(job.items) || !job.items.length) problems.push('at least one item is needed');
+  for (const s of job.suppliers || []) {
+    try {
+      s.origin = new URL(s.origin).origin;
+    } catch {
+      problems.push(`supplier ${s.id}: origin is not a URL`);
+      continue;
+    }
+    if (!Array.isArray(s.commit) || !s.commit.length) problems.push(`supplier ${s.id}: list the request(s) that place an order under "commit"`);
+    const username = env[s.account?.username_env] || (isLoopback(s.origin) ? TEST_ACCOUNT.email : '');
+    const password = env[s.account?.password_env] || (isLoopback(s.origin) ? TEST_ACCOUNT.password : '');
+    // Kept off the supplier object so it cannot end up in a log or a prompt by accident.
+    Object.defineProperty(s, 'credentials', { value: { username, password }, enumerable: false });
+  }
+  for (const item of job.items || []) {
+    if (!item.id || !item.want || !item.unit || !(item.quantity > 0)) problems.push(`item ${item.id || '?'}: id, want, unit and quantity are required`);
+  }
+  if (problems.length) throw new Error(`${file} is not a usable job:\n- ${problems.join('\n- ')}`);
+  return job;
+}
+
+/** The supplier as it may appear in logs and prompts. */
+export const publicSupplier = (s) => ({ id: s.id, name: s.name, origin: s.origin, commit: s.commit, orders_path: s.orders_path });
