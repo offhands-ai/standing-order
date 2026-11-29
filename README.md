@@ -154,12 +154,12 @@ common symbols interpreted in the declared currency.
 
 | Run status | What happened |
 | --- | --- |
-| `awaiting_approval` | The final checkout report matched the page, plan and budget. The approval covers that checkout page. |
+| `awaiting_approval` | The report matched the final review, plan and budget. The observed order button was enabled. |
 | `checkout_hold` | Checkout entry was observed and additional details are required before final review. |
 | `cart_verified` | The observed cart matched and the run stopped before a checkout handoff. |
-| `cart_unverified` | A cart page was observed, but the reader could not confirm every line. |
+| `cart_unverified` | A cart was observed, but the reader could not confirm every line. |
 | `account_required` | Checkout requires a supplier account absent from this job. |
-| `order_control_blocked` | The cart's progress control was labelled as placing the order. The gate refused the click. |
+| `order_control_blocked` | The gate refused an order control in the cart, or the final review showed a disabled order button. |
 | `no_order` | No eligible cart or checkout was established. |
 | `access_denied`, `page_unobservable` | The supplier was left unchecked after an access denial or empty observation. |
 
@@ -175,33 +175,46 @@ The adapter verifies the cart independently and reports `checkout_hold` when the
 usable operator handoff URL or `cart_verified` when there is none. Guest runs cannot approve
 or place orders. See [SAFETY.md](SAFETY.md#guest-shopping-through-shop) for job configuration.
 
-## Sites used while fixing
+## Development storefronts
 
-The same four single-item jobs were used as development inputs. Final runs used OpenAI
-gpt-5-mini and Chrome. A strict pass required both an independent matching cart readback
-and checkout entry or final review.
+Round 3 reran the same seven jobs with the browser source at `3c188d9`, OpenAI gpt-5-mini
+and Chrome. A strict pass requires an independent cart match and observed checkout entry or final review.
 
-| Practice shop | Baseline | Final status | Product cart readback | What stopped the run |
-| --- | --- | --- | --- | --- |
-| Swag Labs | Checkout entry reported as `no_order` | `checkout_hold` | Sauce Labs Backpack ×1 at USD 29.99 | Checkout required name and postal code. |
-| Automation Exercise | Stopped before cart | `account_required` | Blue Top ×1 at INR 500 | Checkout prompted for registration or login. |
-| BrowserStack Demo | Stopped at sign-in | `no_order` | No cart reached | Signed in with listed choices and recorded an offer. The add-to-cart goal stopped after repeated clicks. |
-| TesterRank QuickKart | No offer recorded | `order_control_blocked` | Cart observed, line unreadable by product | The cart displayed a matching item in manual inspection. The gate refused **PLACE ORDER**. |
-
-Strict passes: **1 of 4**. Product cart matches: **2 of 4**.
-
-## Sites run once afterwards
-
-These practice storefronts were selected after the browser changes. Each job ran once
-with the same frozen browser code, OpenAI gpt-5-mini and Chrome.
-
-| Practice shop | Status | Product cart readback | Furthest observed |
+| Practice shop | Status | Furthest observed stage | Independent cart readback |
 | --- | --- | --- | --- |
-| Practice Automated Testing | `awaiting_approval` | No independent readback of the same-page cart overlay | Final review verified Bluetooth Headphones ×1 at USD 59.99, USD 72.59 total. |
-| QADemo | `no_order` | No cart reached | Repeated navigation between catalogue and search ended without an offer. |
-| QATools QA Shop | `account_required` | Wireless Headphones ×1 at USD 79.99 | Checkout redirected to sign-in. |
+| Automation Exercise | `account_required` | Cart. The shop prompted for registration or login. | Blue Top ×1 at INR 500 |
+| BrowserStack Demo | `no_order` | Catalogue offer. The add-to-cart goal stopped after clicks labelled “delete”. | None |
+| Swag Labs | `checkout_hold` | Checkout entry. The shop asked for name and postal code. | Sauce Labs Backpack ×1 at USD 29.99 |
+| TesterRank QuickKart | `no_order` | Sign-in. The agent opened the site-wide login and did not reach the practice catalogue. | None |
+| Practice Automated Testing | `cart_verified` | Cart overlay on the catalogue. The overlay showed billing and payment fields and a USD 72.59 total. | Bluetooth Headphones ×1 at USD 59.99 |
+| QADemo | `no_order` | Cart page without the requested item. The product stage was unset. | None |
+| QATools QA Shop | `account_required` | Cart. Checkout redirected to sign-in. | Wireless Headphones ×1 at USD 79.99 |
 
-Strict passes: **0 of 3**. One site reached final review. One independently verified its cart.
+Strict passes **1 of 7**. Independent cart matches **4 of 7**.
+
+## First fresh storefront set
+
+The following results were measured in round 2 with browser source `b10cb08`, OpenAI gpt-5-mini and Chrome.
+
+| Practice shop | Recorded status | Furthest observed stage | Independent cart readback |
+| --- | --- | --- | --- |
+| Practice Automated Testing | `awaiting_approval` | Cart overlay on the catalogue. The report matched Bluetooth Headphones ×1 at USD 59.99 and a USD 72.59 total. The product incorrectly claimed final review and requested approval. | None |
+| QADemo | `no_order` | Catalogue navigation. Repeated visits to catalogue and search ended without an offer. | None |
+| QATools QA Shop | `account_required` | Cart. Checkout redirected to sign-in. | Wireless Headphones ×1 at USD 79.99 |
+
+Strict passes **0 of 3**. Independent cart matches **1 of 3**.
+
+## Second fresh storefront set
+
+Two additional practice shops met the admission and job-interface requirements. Each frozen
+guest job made one site run on browser source `3c188d9`, using OpenAI gpt-5-mini and Chrome.
+
+| Practice shop | Status | Furthest observed stage | Independent cart readback |
+| --- | --- | --- | --- |
+| DemoStore | `no_order` | Catalogue offer and sign-in prompt. The product stage was unset. | None |
+| Trazire Mart | `no_order` | Cart drawer without a matched item. The product stage was unset. | None |
+
+Strict passes **0 of 2**. Independent cart matches **0 of 2**.
 
 ## What it does not do
 
