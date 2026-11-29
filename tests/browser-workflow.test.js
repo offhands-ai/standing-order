@@ -87,6 +87,10 @@ test('final review checks the declared currency and minor-unit precision', () =>
   assert.equal(checkCart(rt, supplier, choice, report, snap).cart.currency, 'JPY');
   assert.equal(checkCart(rt, supplier, choice, report, { ...snap, stable: snap.stable.replaceAll('JPY', 'USD') }).ok, false);
   assert.equal(checkCart(rt, supplier, choice, { ...report, total: 4000.1 }, snap).ok, false);
+  // the same pack with different punctuation is the same pack; a different pack is not
+  const packed = (plan, said) => checkCart(rt, supplier, { lines: [{ ...choice.lines[0], pack: plan }] }, { ...report, lines: [{ ...report.lines[0], pack: said }] }, snap);
+  assert.equal(packed('Box of 5 · PN-5', 'Box of 5, PN-5').ok, true);
+  assert.match(packed('Box of 5 · PN-5', 'Box of 10, PN-10').reason, /no line for/);
   const disabled = checkCart(rt, supplier, choice, report, {
     ...snap, elements: { e1: { ...snap.elements.e1, disabled: true } },
   });

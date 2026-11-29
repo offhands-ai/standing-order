@@ -179,6 +179,18 @@ const stepText = (d) => {
 };
 const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// The feed takes the height left in the window, so the step in progress stays in view.
+{
+  const root = $('feed');
+  const fit = () => {
+    const stuck = root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+    root.style.maxHeight = Math.max(260, innerHeight - (root.getBoundingClientRect().top + scrollY) - 64) + 'px';
+    if (stuck) root.scrollTop = root.scrollHeight;
+  };
+  new ResizeObserver(fit).observe(root.parentElement);
+  addEventListener('resize', fit);
+}
+
 // Builds the work feed from the run's log entries, in order.
 function newFeed(root) {
   let suppliers = {}, lastSupplier = null, goal = null;
