@@ -254,11 +254,22 @@ async function survey(rt, supplier) {
   for (const item of rt.job.items) {
     rt.kill.throwIfTripped();
     const found = [];
+    let asked = false;
     const r = await pursue({
       ...base,
       goal: goals.findOffers(item),
       tools: [...BROWSER_TOOLS, RECORD_OFFER_TOOL, DONE_TOOL, GIVE_UP_TOOL],
-      handlers: { record_offer: recordOffer(rt, supplier, item, found) },
+      handlers: {
+        // The page stays in view after each answer, so the next pack size on it is not lost.
+        record_offer: async (args, snap) => ({ ...(await recordOffer(rt, supplier, item, found)(args, snap)), withPage: true }),
+        // "The shop does not sell it" decides the whole comparison, so it is questioned once.
+        done: async (args) => {
+          if (found.length || asked) return { final: true, note: String(args.summary || '').slice(0, 300) };
+          asked = true;
+          const terms = (item.search || [item.want]).map((t) => `"${t}"`).join(' or ');
+          return { reply: `Nothing has been recorded for this item yet. Before concluding the shop does not sell it, make sure the results on the page are for a real search (not an empty search box): search once more for ${terms} and read the results. Then record what matches, or call done again if there really is nothing.`, withPage: true };
+        },
+      },
       maxSteps: 16,
     });
     // Offers recorded before a goal ran out of steps were still checked against the page.
