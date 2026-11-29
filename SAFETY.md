@@ -56,6 +56,8 @@ line, check out) starts with a fresh context. The browser session persists acros
 prices must appear in normalized page text. The checkout check uses page text to ground
 reported titles and prices, compares the report with the plan, and checks its arithmetic
 and budget (`checkCart` in `src/agent/workflow.js`).
+Final review requires a gate-recognized order button on a surface the browser did not identify as a cart.
+Approval also requires that button to be enabled. Placement rechecks the surface and the recorded button before clicking.
 
 **Arithmetic is not the model's job.** Pack sizes, VAT, totals and the choice of supplier are
 used in the comparison in `src/agent/compare.js`. Some offer inputs, including availability,

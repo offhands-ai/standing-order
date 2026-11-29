@@ -84,6 +84,7 @@ test('a cart drawer with an order button holds the cart and refuses a legacy app
   assert.equal(run.handoff_available, false);
   assert.equal(events(run.runDir, 'run.end').at(-1).cart_verified, true);
   assert.deepEqual(events(run.runDir, 'approval.requested'), []);
+  assert.match(fs.readFileSync(path.join(run.runDir, 'summary.md'), 'utf8'), /cart report verified/);
   await assert.rejects(placeOrder({ runDir: run.runDir }), /no approval request/);
 
   const { cart, page_hash, url } = events(run.runDir, 'cart.verified')[0];

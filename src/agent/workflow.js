@@ -501,7 +501,7 @@ async function fill(rt, supplier, choice) {
       ok: true, status: readback.verified ? 'cart_verified' : 'cart_unverified', stage: 'cart', reason, readback,
     } : { ok: false, reason };
   }
-  rt.audit.append('cart.verified', { supplier: supplier.id, cart: r.value.cart, page_hash: r.value.snap.textHash, url: r.value.snap.url });
+  rt.audit.append('cart.verified', { supplier: supplier.id, stage: r.value.stage, cart: r.value.cart, page_hash: r.value.snap.textHash, url: r.value.snap.url });
   if (r.value.stage === 'cart') return { ...r.value, status: 'cart_verified', readback };
   if (!r.value.commitControl) return {
     ...r.value, status: 'order_control_blocked', reason: 'The final review order control is disabled.', readback,

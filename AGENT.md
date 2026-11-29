@@ -23,12 +23,12 @@ trigger (schedule, or "Run now")
   └─ compare                                             code only
        pack sizes → packs needed → VAT → price limits → lowest estimated total before delivery
   └─ at the chosen supplier                              model drives the browser
-       add each line → observe cart → open checkout → report the final review
-       code checks cart rows, then checks the final-review report against the page, plan and budget
-  └─ STOP: approval request (cart, totals, screenshot, hash)
+       add each line → observe cart → open checkout if possible → report the observed cart or review
+       code checks the report against page evidence, the plan and the budget
+  └─ STOP: an approval request requires a verified final review and an enabled order button
 ────────────────────────────── a person approves the hash ──────────────────────────────
   └─ place                                               code only, no model
-       reopen checkout → same cart and same page? → send the order once → check the order list
+       reopen checkout → same page and eligible order button? → send the order once → check the order list
 ```
 
 If the cheapest supplier's cart cannot be completed, the next cheapest is tried and the
@@ -36,7 +36,7 @@ approval request says so. If no eligible supplier is found, the run reports the 
 is left out and the others carry on. A main-document `x-amzn-waf-action: challenge` response
 ends work for that supplier with `access_denied`. A goal that sees a page with no visible
 text or controls ends with `page_unobservable`. Both outcomes leave the supplier unchecked
-in the comparison. An unambiguous match on a cart page produces `cart_verified` evidence.
+in the comparison. An unambiguous match in a cart page or drawer can produce `cart_verified` evidence.
 An early checkout stop reports `checkout_hold`, `account_required` or `order_control_blocked`
 according to the observed transition or refusal. The [README](README.md#browser-and-merchant-interfaces)
 lists the status and interface vocabulary.

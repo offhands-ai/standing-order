@@ -50,7 +50,7 @@ export function describe(e) {
     case 'browser.cart_readback':
       return `[${d.supplier}] cart readback ${d.readback.verified ? 'matched' : 'did not match'}: ${d.readback.lines.map((l) => `${l.quantity} × ${l.title}, ${formatMoney(l.unit_price, d.readback.currency)} each`).join(', ') || 'no readable lines'}`;
     case 'cart.verified':
-      return `[${d.supplier}] checkout page verified: total ${formatMoney(d.cart.total, d.cart.currency)}`;
+      return `[${d.supplier}] ${d.stage === 'final_review' ? 'final review' : 'cart report'} verified: total ${formatMoney(d.cart.total, d.cart.currency)}`;
     case 'cart.rejected':
       return `[${d.supplier}] cart report not accepted: ${d.reason}`;
     case 'approval.requested':
