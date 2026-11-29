@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readLog, verifyChain } from '../audit/log.js';
 import { readApproval } from '../guard/approval.js';
+import { currencyDigits } from '../merchant/money.js';
 import { gbp } from './compare.js';
+
+const jobBudget = (job) => job.currency ? `${job.currency} ${job.budget}` : gbp(job.budget * 100);
 
 /** One line per log entry, for `standing-order show` and the monitor. */
 export function describe(e) {
@@ -21,7 +24,7 @@ export function describe(e) {
   };
   switch (e.type) {
     case 'run.start':
-      return `Run ${d.run} started: job ${d.job?.id}, budget ${gbp(d.job.budget * 100)}, model ${d.model}`;
+      return `Run ${d.run} started: job ${d.job?.id}, budget ${jobBudget(d.job)}, model ${d.model}`;
     case 'goal.start':
       return `[${d.supplier}] Goal (${d.kind}): ${d.goal.split('\n')[0]}`;
     case 'goal.end':
@@ -87,13 +90,17 @@ export function writeSummary(runDir) {
   w();
   if (!s.chain.ok) w(`**The run log does not verify: ${s.chain.error}**`);
   else w(`Run log: ${s.chain.entries} entries, chain verified, head \`${s.chain.head.slice(0, 16)}\`.`);
-  if (s.start) w(`Job \`${s.start.job.id}\`, budget ${gbp(s.start.job.budget * 100)}, model \`${s.start.model}\`.`);
+  if (s.start) w(`Job \`${s.start.job.id}\`, budget ${jobBudget(s.start.job)}, model \`${s.start.model}\`.`);
   if (s.end) w(`Outcome: **${s.end.status}**${s.end.reason ? ` (${s.end.reason})` : ''}. ${s.steps} model calls, about $${s.end.cost?.usd}.`);
   if (s.end?.interface) w(`Interface \`${s.end.interface}\`, furthest evidenced stage \`${s.end.stage || 'none'}\`.`);
+  if (s.end?.cart_verified) w(`Checkout handoff ${s.end.handoff_available ? 'available' : 'unavailable'}.`);
   const readback = s.log.findLast((event) => event.type === 'merchant.cart_readback')?.data;
   if (readback) {
     const line = readback.readback;
-    w(`Independent readback (${readback.verified ? 'matched' : 'mismatch'}): ${line.quantity} × ${line.title}, ${line.currency} ${line.unit_price / 100} each, line total ${line.line_total / 100}.`);
+    const digits = currencyDigits(line.currency);
+    const money = (amount) => digits !== undefined && Number.isSafeInteger(amount)
+      ? `${line.currency} ${(amount / 10 ** digits).toFixed(digits)}` : 'unavailable';
+    w(`Independent readback (${readback.verified ? 'matched' : 'mismatch'}): ${line.quantity ?? 'unknown'} × ${line.title ?? 'unknown item'}, ${money(line.unit_price)} each, line total ${money(line.line_total)}.`);
   }
   w();
   if (s.cmp) {

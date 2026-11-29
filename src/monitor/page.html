@@ -145,9 +145,12 @@ async function tick() {
   $('cmp-title').textContent = merchant ? 'Cart readback' : 'Comparison';
   $('browser-view').hidden = !!merchant;
   if (r.comparison) $('cmp').innerHTML = '<table><tr><th>Supplier</th><th class="n">Estimate</th><th>Notes</th></tr>' + r.comparison.map((c) => '<tr><td>' + esc(c.supplier) + '</td><td class="n">' + (c.eligible ? gbp(c.estimate) : esc(c.status || 'cannot fill')) + '</td><td>' + esc((c.reasons || []).join('; ')) + '</td></tr>').join('') + '</table>';
-  else if (r.readback?.currency) {
+  else if (r.readback?.currency && (r.cart_verified ?? r.status === 'checkout_hold')) {
     const line = r.readback;
-    $('cmp').textContent = `${line.quantity} × ${line.title} · ${line.currency} ${(line.unit_price / 100).toFixed(2)} each`;
+    const digits = new Intl.NumberFormat('en', { style: 'currency', currency: line.currency }).resolvedOptions().maximumFractionDigits;
+    const price = (line.unit_price / 10 ** digits).toFixed(digits);
+    const handoff = r.handoff_available ? 'Checkout handoff available' : 'Checkout handoff unavailable';
+    $('cmp').textContent = `${line.quantity} × ${line.title} · ${line.currency} ${price} each · ${handoff}`;
   } else $('cmp').textContent = 'Not reached yet.';
   if (!merchant) {
     const img = $('live');

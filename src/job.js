@@ -1,6 +1,8 @@
 // Loading and checking the job file: what to buy, where, and within what limits.
 
 import fs from 'node:fs';
+import path from 'node:path';
+import { currencyDigits, toMinorUnits } from './merchant/money.js';
 import { TEST_ACCOUNT } from '../sandbox/shops.js';
 
 const isLoopback = (origin) => /^(127\.0\.0\.1|localhost|\[::1\])$/.test(new URL(origin).hostname);
@@ -22,12 +24,20 @@ export function loadJob(file, env = process.env) {
     if (s.merchant_protocol) {
       const config = s.merchant_protocol;
       const item = job.items?.[0];
+      const digits = currencyDigits(job.currency);
+      const clientPath = env.STANDING_ORDER_SHOP_CLIENT;
       if (job.suppliers.length !== 1 || job.items?.length !== 1 || config.transport !== 'shop_cli' ||
-          typeof config.client_path !== 'string' || !config.client_path.startsWith('/') ||
-          !/^[A-Z]{2}$/.test(config.country) || !Number.isSafeInteger(item?.quantity) ||
-          !Number.isFinite(item?.max_unit_price) || item.max_unit_price <= 0) {
-        problems.push('Shop guest jobs require one supplier and one item, an absolute client path, country, integer quantity and positive price limit');
+          !/^[A-Z]{2}$/.test(config.country) || !Number.isSafeInteger(item?.quantity)) {
+        problems.push('Shop guest jobs require one supplier, one item, a country and an integer quantity');
       }
+      if (Object.hasOwn(config, 'client_path')) problems.push('client_path is not accepted in Shop job data');
+      if (typeof clientPath !== 'string' || !path.isAbsolute(clientPath)) {
+        problems.push('set STANDING_ORDER_SHOP_CLIENT to the official Shop CLI entry point in the worker environment');
+      }
+      if (!toMinorUnits(job.budget, digits) || !toMinorUnits(item?.max_unit_price, digits)) {
+        problems.push('Shop guest jobs require a supported currency and positive amounts at its minor-unit precision');
+      }
+      Object.defineProperty(s, 'shopClientPath', { value: clientPath, enumerable: false, writable: false, configurable: false });
       Object.defineProperty(s, 'credentials', { value: { username: '', password: '' }, enumerable: false });
       continue;
     }

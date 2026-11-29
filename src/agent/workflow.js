@@ -97,7 +97,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   state({ runId, jobId: job.id, title: job.title, model: model.name, status: 'running', interface: interfaceUsed, phase: 'starting', startedAt: new Date().toISOString() });
   audit.append('run.start', {
     run: runId,
-    job: { id: job.id, budget: job.budget, items: job.items, suppliers: job.suppliers.map(publicSupplier) },
+    job: { id: job.id, budget: job.budget, currency: interfaceUsed === 'browser_dom' ? undefined : job.currency, items: job.items, suppliers: job.suppliers.map(publicSupplier) },
     model: model.name,
   });
   kill.onTrip((t) => audit.append('kill.tripped', t));
@@ -129,7 +129,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   result = { interface: interfaceUsed, ...result };
   audit.append('run.end', {
     interface: result.interface, transport: result.transport, stage: result.stage,
-    status: result.status, reason: result.reason, cost: meter.summary(),
+    status: result.status, reason: result.reason, cart_verified: result.cart_verified, handoff_available: result.handoff_available, cost: meter.summary(),
   });
   const final = state({ ...result, phase: 'finished', finishedAt: new Date().toISOString() });
   writeSummary(runDir);

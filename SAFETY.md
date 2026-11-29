@@ -79,12 +79,13 @@ trip of that repetition check ends the goal. The job's money limits (`budget`,
 ## Guest shopping through Shop
 
 A single-supplier, single-item job can set `supplier.merchant_protocol` to
-`{ "transport": "shop_cli", "client_path": "/absolute/path/to/shop.mjs", "country": "GB" }`.
+`{ "transport": "shop_cli", "country": "GB" }`.
 The job needs an exact product title, an integer quantity, a unit-price ceiling and a
-budget in GBP. Set `allow_checkout_entry` in the protocol config if a guest checkout
+budget and unit-price limit in the explicit job currency (for example, `"currency": "GBP"`). Set `allow_checkout_entry` in the protocol config if a guest checkout
 may be created from the verified cart when the cart has no handoff URL.
 
 Use an installed [official Shop CLI](https://shop.com/SKILL.md). The guest adapter
+takes its entry point from the trusted worker variable `STANDING_ORDER_SHOP_CLIENT`,
 runs with an empty credential directory and sends model-selected operations through
 the gate. It builds request arguments from the job and verified catalog selection.
 The supported transport is Shopify's Shop MCP broker. The gate checks the target
@@ -94,7 +95,8 @@ HTTP client in this mode.
 
 A separate cart read checks the variant, quantity, price, currency and line total.
 A checkout entry requires a returned checkout ID. Handoff URLs are saved without
-visiting them. Guest runs stop without creating an approval request and are
+visiting them. A verified cart with no usable URL reports `cart_verified` and an
+unavailable handoff, even if the merchant returned a checkout ID. Guest runs stop without creating an approval request and are
 excluded from live replay. The guest audit records request names, argument field
 names, gate decisions and the cart readback. It omits free-form model arguments.
 
