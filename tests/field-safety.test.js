@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startSandbox } from '../sandbox/server.js';
 import { launchBrowser, SupplierSession, DeniedError } from '../src/browser/session.js';
+import { pursue } from '../src/agent/navigator.js';
 import { validateJob } from '../src/job.js';
 import { Gate } from '../src/guard/policy.js';
 import { renderForModel } from '../src/browser/snapshot.js';
@@ -67,4 +68,22 @@ test('modal gates prohibit touching an inert background and opting into optional
   assert.equal(gate.check({ kind: 'type', element: { coveredByModal: true }, text: 'paper' }).rule, 'C4');
   assert.equal(gate.check({ kind: 'click', element: { declineRef: 'e17', name: 'Allow all' } }).rule, 'C4');
   assert.equal(gate.check({ kind: 'click', element: { declineRef: 'e17', name: 'Reject all' } }).allow, true);
+});
+
+
+test('varying navigation arguments cannot prolong a survey over the same rendered results', async () => {
+  let count = 0;
+  let url = 'https://shop.example/search';
+  const result = await pursue({
+    goal: { kind: 'find_offers', text: 'Find paper' }, tools: [{ name: 'goto' }],
+    session: {
+      supplier: { id: 'shop' }, assertAccess() {},
+      snapshot: () => ({ text: 'Paper catalogue', url, textHash: 'same', lines: ['Paper catalogue'], elements: {} }),
+      act: (_tool, args) => { url = args.url; return 'loaded'; },
+    },
+    model: { step: () => ({ toolCall: { name: 'goto', args: { url: `https://shop.example/search?page=${++count}` } } }) },
+    audit: { append() {} }, kill: { throwIfTripped() {} }, meter: { add() {}, summary: () => ({ usd: 0 }) },
+  });
+  assert.equal(result.status, 'stuck');
+  assert.equal(result.steps, 4);
 });

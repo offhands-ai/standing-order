@@ -28,6 +28,7 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
   const seen = new Map();
   let nudged = false;
   let id = 0;
+  let unchangedSurveyNavigations = 0;
 
   const end = (status, extra = {}) => {
     audit.append('goal.end', { supplier, kind: goal.kind, status, ...extra, value: undefined, summary: extra.reason || extra.summary });
@@ -122,6 +123,14 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       onSnapshot?.(snap, call, ok);
       const stop = await onBrowserResult?.(call, previous, snap, { ok, denial, uncertainWrite: session.failedWrites > failedWrites });
       if (stop) return end(stop.status, { value: stop, reason: stop.reason, steps: step });
+      if (goal.kind === 'find_offers' && snap.textHash !== previous.textHash) unchangedSurveyNavigations = 0;
+      if (goal.kind === 'find_offers' && ok && snap.textHash === previous.textHash
+          && (call.name === 'goto' || (call.name === 'type' && call.args.submit)
+            || (call.name === 'click' && (previous.url !== snap.url || previous.elements[call.args.ref]?.role === 'link')))) {
+        if (++unchangedSurveyNavigations >= 4) {
+          return end('stuck', { reason: 'the survey kept navigating without changing the visible results', steps: step });
+        }
+      }
       reply(result, snap.text);
       continue;
     }
