@@ -12,13 +12,14 @@ export class OpenAIModel {
     this.secrets = [apiKey];
   }
 
-  async step({ system, messages, tools, signal }) {
+  async step({ system, messages, tools, signal, maxOutputTokens }) {
     const body = {
       model: this.model,
       messages: [{ role: 'system', content: system }, ...toOpenAI(messages)],
       tools: tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
       tool_choice: 'required',
     };
+    if (maxOutputTokens) body.max_completion_tokens = maxOutputTokens;
     if (this.effort) body.reasoning_effort = this.effort;
     const data = await postJson(`${this.baseUrl}/chat/completions`, body, { authorization: `Bearer ${this.apiKey}` }, signal);
     const msg = data.choices?.[0]?.message || {};

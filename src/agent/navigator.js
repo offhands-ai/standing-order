@@ -18,7 +18,7 @@ const wrapPage = (text) => `<page>\n${text.replace(/<\s*\/?\s*page\s*>/gi, '[pag
  * @param {object} o.handlers  name -> async (args, snap) => { final, value } | { reply }
  * @returns {Promise<{status: 'done'|'gave_up'|'step_limit'|'stuck', value?: any, reason?: string, steps: number}>}
  */
-export async function pursue({ model, system, session, audit, kill, meter, goal, tools, handlers = {}, account, maxSteps = 14, onStep = () => {} }) {
+export async function pursue({ model, system, session, audit, kill, meter, goal, tools, handlers = {}, account, maxSteps = 14, onStep = () => {}, omitToolArgs = false, onUnknownTool }) {
   const supplier = session.supplier.id;
   audit.append('goal.start', { supplier, kind: goal.kind, goal: goal.text });
   let snap = await session.snapshot();
@@ -68,8 +68,8 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       step,
       prompt_hash: promptHash,
       tool: call?.name || null,
-      args: call?.args || null,
-      said: res.text ? res.text.slice(0, 300) : undefined,
+      args: omitToolArgs ? undefined : call?.args || null,
+      said: !omitToolArgs && res.text ? res.text.slice(0, 300) : undefined,
       usage: res.usage,
       cost_usd: meter.summary().usd,
     });
@@ -85,6 +85,7 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
     const reply = (content, page) => messages.push({ role: 'tool', id: call.id, content, page });
 
     if (!tools.some((t) => t.name === call.name)) {
+      onUnknownTool?.(call.name);
       audit.append('tool.unknown', { supplier, tool: call.name });
       reply(`There is no tool called ${call.name}.`);
       continue;
@@ -118,11 +119,11 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
     }
 
     if (call.name === 'give_up') {
-      return end('gave_up', { reason: String(call.args.reason || '').slice(0, 300), steps: step });
+      return end('gave_up', { reason: omitToolArgs ? 'model ended the guest goal' : String(call.args.reason || '').slice(0, 300), steps: step });
     }
     const handler = handlers[call.name];
     if (!handler) {
-      if (call.name === 'done') return end('done', { summary: String(call.args.summary || '').slice(0, 300), steps: step });
+      if (call.name === 'done') return end('done', { summary: omitToolArgs ? undefined : String(call.args.summary || '').slice(0, 300), steps: step });
       reply(`Tool ${call.name} is not available for this goal.`);
       continue;
     }

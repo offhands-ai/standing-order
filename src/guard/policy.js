@@ -81,6 +81,16 @@ export function decide(action, ctx) {
   ];
 
   switch (action.kind) {
+    case 'merchant_tool': {
+      if (!ctx.merchantBroker || action.url !== ctx.merchantBroker || action.target !== supplier.origin) {
+        return deny('R1', 'merchant endpoint or target is outside the allowlist');
+      }
+      if (action.operation === 'order') return deny('M1', 'guest hold cannot place orders or submit payment');
+      if (!['read', 'cart', 'checkout'].includes(action.operation)) return deny('M2', 'operation is outside the guest cart scope');
+      if (!action.safeArguments) return deny('M3', 'arguments are outside the guest shopping scope');
+      return allow('M0', 'recognized guest shopping operation');
+    }
+
     case 'navigate': {
       let u;
       try {

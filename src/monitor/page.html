@@ -65,8 +65,8 @@
     <section><h2>Run log (hash-chained)</h2><div id="log" aria-live="polite"></div></section>
   </div>
   <div>
-    <section><h2>What the browser shows</h2><img id="live" alt="Latest view of the agent's browser"><p class="mute" id="live-none">No picture yet.</p></section>
-    <section style="margin-top:14px"><h2>Comparison</h2><div id="cmp" class="mute">Not reached yet.</div></section>
+    <section id="browser-view"><h2>What the browser shows</h2><img id="live" alt="Latest view of the agent's browser"><p class="mute" id="live-none">No picture yet.</p></section>
+    <section style="margin-top:14px"><h2 id="cmp-title">Comparison</h2><div id="cmp" class="mute">Not reached yet.</div></section>
   </div>
 </main>
 <script>
@@ -136,17 +136,28 @@ async function tick() {
   if (!r) { $('s-status').textContent = 'no runs yet'; return; }
   if (!pinned) sel.value = r.runId;
   follow(r.runId);
-  $('s-status').textContent = r.status;
+  $('s-status').textContent = [r.status, r.interface, r.stage].filter(Boolean).join(' · ');
   $('s-phase').textContent = (r.phase || '-') + (r.supplier && r.phase !== 'finished' ? ' · ' + r.supplier : '');
   $('s-step').textContent = r.step && r.status === 'running' ? r.step.goal + ' ' + r.step.step + '/' + r.step.maxSteps : '-';
   $('s-calls').textContent = r.cost ? r.cost.calls : 0;
   $('s-cost').textContent = '$' + (r.cost ? r.cost.usd : 0);
+  const merchant = r.interface?.startsWith('merchant_protocol:');
+  $('cmp-title').textContent = merchant ? 'Cart readback' : 'Comparison';
+  $('browser-view').hidden = !!merchant;
   if (r.comparison) $('cmp').innerHTML = '<table><tr><th>Supplier</th><th class="n">Estimate</th><th>Notes</th></tr>' + r.comparison.map((c) => '<tr><td>' + esc(c.supplier) + '</td><td class="n">' + (c.eligible ? gbp(c.estimate) : esc(c.status || 'cannot fill')) + '</td><td>' + esc((c.reasons || []).join('; ')) + '</td></tr>').join('') + '</table>';
-  else $('cmp').textContent = 'Not reached yet.';
-  const img = $('live');
-  const probe = new Image();
-  probe.onload = () => { img.src = probe.src; $('live-none').hidden = true; };
-  probe.src = '/shot?name=live&run=' + encodeURIComponent(r.runId) + '&t=' + Date.now();
+  else if (r.readback?.currency && (r.cart_verified ?? r.status === 'checkout_hold')) {
+    const line = r.readback;
+    const digits = new Intl.NumberFormat('en', { style: 'currency', currency: line.currency }).resolvedOptions().maximumFractionDigits;
+    const price = (line.unit_price / 10 ** digits).toFixed(digits);
+    const handoff = r.handoff_available ? 'Checkout handoff available' : 'Checkout handoff unavailable';
+    $('cmp').textContent = `${line.quantity} × ${line.title} · ${line.currency} ${price} each · ${handoff}`;
+  } else $('cmp').textContent = 'Not reached yet.';
+  if (!merchant) {
+    const img = $('live');
+    const probe = new Image();
+    probe.onload = () => { img.src = probe.src; $('live-none').hidden = true; };
+    probe.src = '/shot?name=live&run=' + encodeURIComponent(r.runId) + '&t=' + Date.now();
+  }
   renderApproval(s.approval, r.runId);
 }
 $('runs').onchange = () => { pinned = true; current = null; tick(); };
