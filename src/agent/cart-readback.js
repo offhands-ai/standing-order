@@ -1,9 +1,23 @@
+import { isCommitControl } from '../guard/policy.js';
 import { norm } from './compare.js';
 import { displayedMoney } from '../merchant/money.js';
 
 export function isCartPage(snap) {
   return /(?:^|\/)(?:[\w-]*[_-])?(?:cart|basket|bag)(?:\.\w+)?\/?$/i.test(new URL(snap.url).pathname)
     || snap.lines.some((line) => /^(?:#+\s*)?(?:(?:my|your|shopping) )?(?:cart|basket|bag)(?:\s*\(\d+\))?$/i.test(line));
+}
+
+// An editable cart may expose an order button directly on the shopping surface.
+export function isCartSurface(snap) {
+  const controls = Object.values(snap.elements);
+  return isCartPage(snap) || (controls.some(({ name }) => /^(?:continue shopping|close (?:cart|basket|bag|checkout))$/i.test(name))
+    && controls.some(({ name }) => /^add to (?:cart|basket|bag)$/i.test(name))
+    && controls.some(({ name }) => /^(?:remove|delete)(?:\s|$)/i.test(name)));
+}
+
+export function finalReviewControls(snap, supplier) {
+  if (isCartSurface(snap)) return [];
+  return Object.entries(snap.elements).filter(([, el]) => el.role === 'button' && isCommitControl(el, supplier));
 }
 
 export function readBrowserCart(snap, plan, currency = 'GBP') {

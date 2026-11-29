@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched, setLatch } from '../kill.js';
-import { Gate, vocabularyFor, isCommitControl } from '../guard/policy.js';
+import { Gate, vocabularyFor } from '../guard/policy.js';
 import { requestApproval } from '../guard/approval.js';
 import { launchBrowser, SupplierSession, SupplierPageError } from '../browser/session.js';
 import { CostMeter } from '../model/index.js';
@@ -17,7 +17,7 @@ import { compare, mismatch, unitsFromPack, norm } from './compare.js';
 import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
 import { currencyDigits, displayedMoney, formatMoney, observedAmounts, toMinorUnits } from '../merchant/money.js';
 import { runShopGuest } from '../merchant/shop.js';
-import { isCartPage, readBrowserCart } from './cart-readback.js';
+import { finalReviewControls, isCartPage, isCartSurface, readBrowserCart } from './cart-readback.js';
 import { writeSummary } from './summary.js';
 
 export const newRunId = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, 'Z')}-${crypto.randomBytes(2).toString('hex')}`;
@@ -197,7 +197,7 @@ async function main(rt) {
     }
 
     const evidence = {
-      cart_verified: !!filled.readback?.verified,
+      cart_verified: !!(filled.cart || filled.readback?.verified),
       readback: filled.readback,
       handoff_available: ['checkout_hold', 'awaiting_approval'].includes(filled.status),
     };
@@ -502,6 +502,10 @@ async function fill(rt, supplier, choice) {
     } : { ok: false, reason };
   }
   rt.audit.append('cart.verified', { supplier: supplier.id, cart: r.value.cart, page_hash: r.value.snap.textHash, url: r.value.snap.url });
+  if (r.value.stage === 'cart') return { ...r.value, status: 'cart_verified', readback };
+  if (!r.value.commitControl) return {
+    ...r.value, status: 'order_control_blocked', reason: 'The final review order control is disabled.', readback,
+  };
   return { ...r.value, status: 'awaiting_approval', readback };
 }
 
@@ -512,11 +516,13 @@ export function checkCart(rt, supplier, choice, args, snap) {
   const minor = (value) => value === 0 ? 0 : toMinorUnits(value, digits);
   const money = (amount) => formatMoney(amount, currency);
   const page = norm(snap.stable);
-  const commit = Object.values(snap.elements).find((e) => !e.disabled && e.role === 'button' && isCommitControl(e, supplier));
-  if (!commit) return { ok: false, reason: 'this page has no button that places the order, so it is not the checkout page yet' };
+  const controls = finalReviewControls(snap, supplier);
+  const stage = controls.length ? 'final_review' : isCartSurface(snap) ? 'cart' : undefined;
+  if (!stage) return { ok: false, reason: 'this page shows neither a cart nor a final review control' };
+  const evidence = stage === 'cart' ? 'cart' : 'checkout page';
   if (snap.arithmetic.length) {
     const a = snap.arithmetic[0];
-    return { ok: false, fatal: true, reason: `the checkout page's own figures do not add up (${a.quantity} × ${a.price} is shown as ${a.shown}); nothing will be ordered from this page` };
+    return { ok: false, fatal: true, reason: `the ${evidence}'s own figures do not add up (${a.quantity} × ${a.price} is shown as ${a.shown}); nothing will be ordered from this page` };
   }
   const lines = Array.isArray(args.lines) ? args.lines : [];
   const amounts = observedAmounts(snap.stable, currency);
@@ -525,7 +531,7 @@ export function checkCart(rt, supplier, choice, args, snap) {
   if ([cart.subtotal, cart.total, cart.delivery, cart.vat].some((n) => n === undefined)) return { ok: false, reason: 'cart amounts must use the job currency precision' };
   for (const l of lines) {
     const line = { title: String(l.title || '').trim(), pack: String(l.pack || '').trim(), quantity: Number(l.quantity), unit_price: minor(l.unit_price), line_total: minor(l.line_total) };
-    if (!line.title || !page.includes(norm(line.title))) return { ok: false, reason: `"${line.title.slice(0, 60)}" is not on the checkout page as written` };
+    if (!line.title || !page.includes(norm(line.title))) return { ok: false, reason: `"${line.title.slice(0, 60)}" is not on the ${evidence} as written` };
     if (!shown(line.unit_price) || !shown(line.line_total)) return { ok: false, reason: `the amounts for "${line.title.slice(0, 60)}" are not on the page as reported` };
     if (!Number.isInteger(line.quantity) || line.quantity * line.unit_price !== line.line_total) {
       return { ok: false, reason: `${line.quantity} × ${money(line.unit_price)} is not ${money(line.line_total)} for "${line.title.slice(0, 60)}"; the page's figures do not add up` };
@@ -559,5 +565,7 @@ export function checkCart(rt, supplier, choice, args, snap) {
   }
   const budget = minor(rt.job.budget);
   if (cart.total > budget) return { ok: false, fatal: true, reason: `the total ${money(cart.total)} is over the budget of ${money(budget)}` };
-  return { ok: true, cart, snap, commitControl: { name: commit.name, formAction: commit.formAction, formMethod: commit.formMethod } };
+  const commit = controls.find(([, el]) => !el.disabled)?.[1];
+  const commitControl = commit && { name: commit.name, formAction: commit.formAction, formMethod: commit.formMethod };
+  return { ok: true, stage, cart, snap, commitControl };
 }

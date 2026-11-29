@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched } from '../kill.js';
-import { Gate, isCommitControl } from '../guard/policy.js';
+import { Gate } from '../guard/policy.js';
+import { finalReviewControls } from './cart-readback.js';
 import { readApproval, redeemApproval, markOutcome, decideApproval } from '../guard/approval.js';
 import { launchBrowser, SupplierSession } from '../browser/session.js';
 import { loadJob, publicSupplier } from '../job.js';
@@ -64,8 +65,9 @@ export async function placeOrder({ runDir, runsDir = path.dirname(runDir), headl
       await session.screenshot(path.join(runDir, 'checkout-at-placement.png')).catch(() => {});
       return finish({ status: 'refused', detail: `${redeemed.error}; nothing was sent. Run the job again to get a fresh request.` });
     }
-    const target = Object.entries(snap.elements).find(
-      ([, e]) => !e.disabled && e.name === rec.commitControl.name && e.formAction === rec.commitControl.formAction && isCommitControl(e, supplier),
+    const target = rec.commitControl && finalReviewControls(snap, supplier).find(
+      ([, e]) => !e.disabled && e.name === rec.commitControl.name && e.formAction === rec.commitControl.formAction
+        && e.formMethod === rec.commitControl.formMethod,
     );
     if (!target) return finish({ status: 'refused', detail: 'the order button that was recorded is not on the page; nothing was sent' });
 
