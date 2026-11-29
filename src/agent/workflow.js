@@ -9,7 +9,7 @@ import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched, setLatch } from '../kill.js';
 import { Gate, vocabularyFor } from '../guard/policy.js';
 import { requestApproval } from '../guard/approval.js';
-import { launchBrowser, SupplierSession, SupplierPageError } from '../browser/session.js';
+import { launchBrowser, SupplierSession, SupplierPageError, ToolError } from '../browser/session.js';
 import { CostMeter } from '../model/index.js';
 import { publicSupplier } from '../job.js';
 import { pursue } from './navigator.js';
@@ -315,6 +315,8 @@ async function survey(rt, supplier) {
     rt.kill.throwIfTripped();
     const found = [];
     let asked = false;
+    const promptedNext = new Set();
+    const checked = new Set();
     const r = await pursue({
       ...base,
       goal: item.unit === 'each' ? {
@@ -322,11 +324,19 @@ async function survey(rt, supplier) {
         text: goals.findOffers(item).text + '\nIf the listing sells a single item and shows no pack description, report an empty pack and one unit per pack.',
       } : goals.findOffers(item),
       tools: [...BROWSER_TOOLS, RECORD_OFFER_TOOL, DONE_TOOL, GIVE_UP_TOOL],
+      onSnapshot: (snap) => checked.add(snap.url),
       handlers: {
         // The page stays in view after each answer, so the next pack size on it is not lost.
         record_offer: async (args, snap) => ({ ...(await recordOffer(rt, supplier, item, found)(args, snap)), withPage: true }),
         // "The shop does not sell it" decides the whole comparison, so it is questioned once.
-        done: async (args) => {
+        done: async (args, snap) => {
+          const next = Object.values(snap.elements).find(({ role, name, href, disabled }) =>
+            !disabled && role === 'link' && /^(?:next page|next results)$/i.test(name) &&
+            href && new URL(href).origin === supplier.origin && !checked.has(href));
+          if (next && !promptedNext.has(next.href)) {
+            promptedNext.add(next.href);
+            return { reply: 'The current results link to an unchecked next page. Open it and compare any qualifying offers before ending the survey.', withPage: true };
+          }
           if (found.length || asked) return { final: true, note: String(args.summary || '').slice(0, 300) };
           asked = true;
           const terms = (item.search || [item.want]).map((t) => `"${t}"`).join(' or ');
@@ -337,7 +347,7 @@ async function survey(rt, supplier) {
     });
     // Offers recorded before a goal ran out of steps were still checked against the page.
     rt.offers.push(...found);
-    rt.audit.append('survey.item', { supplier: supplier.id, item: item.id, status: r.status, offers: found.length });
+    rt.audit.append('survey.item', { supplier: supplier.id, item: item.id, status: r.status, offers: found.length, ...(promptedNext.size ? { pages_checked: [...checked], unchecked_next: [...promptedNext].filter((url) => !checked.has(url)) } : {}) });
     rt.log(`  ${item.id}: ${found.length} matching listing(s)${r.status === 'done' ? '' : ` (${r.status})`}`);
   }
 }
@@ -412,7 +422,7 @@ function recordOffer(rt, supplier, item, found) {
       rt.audit.append('flag.vat_corrected', { supplier: supplier.id, item: item.id, title, note: 'the page states prices exclude VAT' });
       includesVat = false;
     }
-    if (found.some((o) => norm(o.title) === norm(title) && norm(o.pack) === norm(pack || 'each'))) return { reply: 'Already recorded. Record a different listing or call done.', accepted: true };
+    if (found.some((o) => norm(o.title) === norm(title) && norm(o.pack) === norm(pack || 'each') && o.price === price && o.in_stock === (args.in_stock !== false))) return { reply: 'Already recorded. Record a different listing or call done.', accepted: true };
     const offer = {
       supplier: supplier.id,
       item: item.id,
@@ -457,9 +467,35 @@ async function fill(rt, supplier, choice) {
   const base = loop(rt, session, supplier);
   session.ctx.allowedNumbers = new Set(choice.lines.map((l) => l.packs));
 
+  const filledLines = [];
   for (const line of choice.lines) {
     rt.kill.throwIfTripped();
-    const r = await pursue({ ...base, goal: goals.addLine(line), tools: [...BROWSER_TOOLS, DONE_TOOL, GIVE_UP_TOOL], maxSteps: 14 });
+    filledLines.push(line);
+    const r = await pursue({
+      ...base, goal: goals.addLine(line), tools: [...BROWSER_TOOLS, DONE_TOOL, GIVE_UP_TOOL], maxSteps: 14,
+      onBrowserResult: async (_call, previous, current, { uncertainWrite }) => {
+        if (!uncertainWrite) return;
+        const read = (snap) => readBrowserCart(snap, filledLines, rt.job.currency);
+        let observed = read(current);
+        if (!observed?.verified) {
+          const cartLink = [current, previous].flatMap((snap) => Object.values(snap.elements))
+            .find(({ role, href }) => role === 'link' && href && new URL(href).origin === supplier.origin &&
+              isCartPage({ url: href, lines: [] }));
+          if (cartLink) {
+            try {
+              await session.act('goto', { url: cartLink.href });
+              observed = read(await session.snapshot());
+            } catch (err) {
+              if (!(err instanceof ToolError)) throw err;
+            }
+          }
+        }
+        rt.audit.append('browser.uncertain_write', { supplier: supplier.id, readback: observed });
+        return observed?.verified
+          ? { status: 'done', reason: 'Cart confirmed after an uncertain write' }
+          : { status: 'gave_up', reason: 'The write response failed and the cart could not confirm it' };
+      },
+    });
     if (r.status !== 'done') return { ok: false, reason: `could not add ${line.item} (${r.reason || r.status})` };
   }
 

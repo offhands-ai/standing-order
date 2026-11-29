@@ -51,8 +51,9 @@ export function validateJob(job, { source = 'Shopping task', env = process.env, 
     }
     if (!job.stop_only && (!Array.isArray(s.commit) || !s.commit.length)) problems.push(`supplier ${s.id}: list the request(s) that place an order under "commit"`);
     const testAccount = testAccounts.get(s.id);
-    const username = testAccount?.username || env[s.account?.username_env] || (!s.read_only && isLoopback(s.origin) ? TEST_ACCOUNT.email : '');
-    const password = testAccount?.password || env[s.account?.password_env] || (!s.read_only && isLoopback(s.origin) ? TEST_ACCOUNT.password : '');
+    const useSandboxAccount = s.account && !s.read_only && isLoopback(s.origin);
+    const username = testAccount?.username || env[s.account?.username_env] || (useSandboxAccount ? TEST_ACCOUNT.email : '');
+    const password = testAccount?.password || env[s.account?.password_env] || (useSandboxAccount ? TEST_ACCOUNT.password : '');
     // Kept off the supplier object so it cannot end up in a log or a prompt by accident.
     Object.defineProperty(s, 'credentials', { value: { username, password }, enumerable: false });
   }

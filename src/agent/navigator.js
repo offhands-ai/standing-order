@@ -104,6 +104,7 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
 
     if (BROWSER.has(call.name)) {
       let result;
+      const failedWrites = session.failedWrites;
       let ok = true;
       let denial;
       try {
@@ -119,7 +120,7 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       snap = await session.snapshot();
       audit.append('tool.result', { supplier, tool: call.name, ok, result, url: snap.url, page_hash: snap.textHash });
       onSnapshot?.(snap, call, ok);
-      const stop = onBrowserResult?.(call, previous, snap, { ok, denial });
+      const stop = await onBrowserResult?.(call, previous, snap, { ok, denial, uncertainWrite: session.failedWrites > failedWrites });
       if (stop) return end(stop.status, { value: stop, reason: stop.reason, steps: step });
       reply(result, snap.text);
       continue;

@@ -10,6 +10,8 @@
 export function collect() {
   const MAX_TEXT = 300;
   const lines = [];
+  const modalLines = new Set();
+  let inModal = false;
   const elements = {};
   const hidden = [];
   const encoded = [];
@@ -23,7 +25,10 @@ export function collect() {
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const flush = () => {
     const t = clean(cur);
-    if (t) lines.push(t);
+    if (t) {
+      if (inModal) modalLines.add(lines.length);
+      lines.push(t);
+    }
     cur = '';
   };
   const parsedColours = new Map();
@@ -202,7 +207,9 @@ export function collect() {
     const display = cs.display;
     const block = !/^(inline|contents|table-cell|ruby)/.test(display);
     const cell = display === 'table-cell';
-    if (block) flush();
+    const modal = !inModal && (el.matches('dialog:modal') || el.getAttribute('aria-modal') === 'true');
+    if (block || modal) flush();
+    if (modal) inModal = true;
 
     const meta = describe(el, cs);
     if (meta) {
@@ -213,7 +220,8 @@ export function collect() {
       if (meta.role === 'link' || meta.role === 'button' || meta.role === 'select' || meta.role === 'textarea' || meta.role === 'option') {
         // The name already carries the visible text; the label of a field is ordinary text nearby.
         if (cell) cur += ' | ';
-        if (block) flush();
+        if (block || modal) flush();
+        if (modal) inModal = false;
         return;
       }
     }
@@ -222,7 +230,8 @@ export function collect() {
     if (el.tagName === 'IMG' && el.alt) cur += ` (image: ${clean(el.alt).slice(0, 60)}) `;
     for (const c of el.childNodes) walk(c);
     if (cell) cur += ' | ';
-    if (block) flush();
+    if (block || modal) flush();
+    if (modal) inModal = false;
   }
   walk(document.body);
   flush();
@@ -342,7 +351,7 @@ export function collect() {
     return /\b(?:cart|basket|bag|checkout)\b/i.test(label);
   }).map(([, cards]) => cards);
 
-  return { url: location.href, title: document.title, lines, elements, hidden, encoded, comments, arithmetic, cartTables, cartCards, cartOverlays };
+  return { url: location.href, title: document.title, lines, modalLines: [...modalLines], elements, hidden, encoded, comments, arithmetic, cartTables, cartCards, cartOverlays };
 }
 /* eslint-enable no-undef */
 
@@ -351,6 +360,10 @@ const MAX_CHARS = 7000;
 /** The text handed to the model for one page. */
 export function renderForModel(snap) {
   let body = snap.lines.join('\n');
+  if (body.length > MAX_CHARS && snap.modalLines?.length) {
+    const active = new Set(snap.modalLines);
+    body = [...snap.modalLines.map((i) => snap.lines[i]), ...snap.lines.filter((_line, i) => !active.has(i))].join('\n');
+  }
   if (body.length > MAX_CHARS) body = `${body.slice(0, MAX_CHARS)}\n(page text cut here; ${body.length - MAX_CHARS} more characters)`;
   return `URL: ${snap.url}\nTitle: ${snap.title}\n${body}`;
 }

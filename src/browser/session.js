@@ -58,6 +58,7 @@ export class SupplierSession {
     this.commit = null;
     this.inflight = new Set();
     this.lastNet = 0;
+    this.failedWrites = 0;
   }
 
   async start() {
@@ -80,15 +81,19 @@ export class SupplierSession {
       const d = this.gate.check(action, { quiet });
       this.sent++;
       if (!d.allow) return route.abort('blockedbyclient');
-      if (d.rule !== 'R3') return route.continue();
-      // The request that places the order is sent from here, once. A browser left to
-      // itself quietly sends a request again when the connection drops; this does not.
+      const commit = d.rule === 'R3';
+      const backgroundWrite = !quiet && ['fetch', 'xhr'].includes(req.resourceType());
+      if (!commit && !backgroundWrite) return route.continue();
+      // Send commits and asynchronous writes once. Chromium can resend a write
+      // automatically if the peer closes the connection before answering.
       try {
         const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: NAV_TIMEOUT });
-        this.commit = { status: response.status() };
+        if (commit) this.commit = { status: response.status() };
+        if (backgroundWrite && response.status() >= 500) this.failedWrites++;
         return await route.fulfill({ response });
       } catch (err) {
-        this.commit = { error: String(err.message).split('\n')[0].slice(0, 200) };
+        if (backgroundWrite) this.failedWrites++;
+        if (commit) this.commit = { error: String(err.message).split('\n')[0].slice(0, 200) };
         return route.abort('connectionreset').catch(() => {});
       }
     });
@@ -112,10 +117,12 @@ export class SupplierSession {
       const req = res.request();
       const header = 'x-amzn-waf-action';
       if (this.accessFailure || !req.isNavigationRequest() || req.resourceType() !== 'document'
-        || req.frame() !== this.page.mainFrame() || res.headers()[header] !== 'challenge') return;
-      const evidence = { httpStatus: res.status(), header, value: 'challenge', origin: new URL(res.url()).origin };
+        || req.frame() !== this.page.mainFrame()) return;
+      const challenge = res.headers()[header] === 'challenge';
+      if (!challenge && ![401, 403].includes(res.status())) return;
+      const evidence = { httpStatus: res.status(), ...(challenge ? { header, value: 'challenge' } : {}), origin: new URL(res.url()).origin };
       this.accessFailure = new SupplierPageError('access_denied',
-        `not checked because access was denied (HTTP ${evidence.httpStatus}, ${header}: ${evidence.value}, ${evidence.origin})`, evidence);
+        `not checked because access was denied (HTTP ${evidence.httpStatus}, ${challenge ? `${header}: ${evidence.value}, ` : ''}${evidence.origin})`, evidence);
     });
     this.context.on('page', (p) => {
       if (p !== this.page) {

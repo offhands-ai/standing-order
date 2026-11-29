@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startSandbox } from '../sandbox/server.js';
+import { launchBrowser, SupplierSession, DeniedError } from '../src/browser/session.js';
+import { Gate } from '../src/guard/policy.js';
+import { renderForModel } from '../src/browser/snapshot.js';
+
+test('a capped snapshot keeps active modal text and references ahead of background text', () => {
+  const lines = ['Background catalogue', 'ordinary text '.repeat(600), 'Cookie settings', '[e17 button "Essential only"]'];
+  const snap = { url: 'https://shop.example/', title: 'Shop', lines, modalLines: [2, 3] };
+  const text = renderForModel(snap);
+  assert.match(text, /Title: Shop\nCookie settings\n\[e17 button "Essential only"\]/);
+  assert.match(text, /page text cut here/);
+  assert.equal(renderForModel({ ...snap, lines: ['First', 'Second'], modalLines: [1] }), 'URL: https://shop.example/\nTitle: Shop\nFirst\nSecond');
+});
+
+test('unknown storefront orders, contact submissions and cart writes cannot reach the shop through POST', async (t) => {
+  const sandbox = await startSandbox({
+    ports: { northgate: 0, larkfield: 0, tessellate: 0, control: 0 },
+    fixture: ({ req, res, send }) => send(res, 200, req.method === 'GET' ? `
+      <form action="/cart/add" method="post"><input type="hidden" name="sku" value="paper"><button>Add to cart</button></form>
+      <form action="/subscribe" method="post"><label>Email <input type="email" name="email"></label><button>Subscribe</button></form>
+      <form action="/checkout/place" method="post"><button>Place order</button></form>` : 'Saved'),
+  });
+  t.after(() => sandbox.stop());
+  const browser = await launchBrowser({ allowHosts: ['127.0.0.1'] });
+  t.after(() => browser.close());
+  const entries = [];
+  const audit = { append: (type, data) => entries.push({ type, data }) };
+  const supplier = { id: 'tessellate', origin: sandbox.origins.tessellate, read_only: true, commit: ['POST /checkout/place'] };
+  const gate = new Gate({ audit, ctx: { supplier, vocabulary: new Set(['paper']) } });
+  const kill = { throwIfTripped() {}, onTrip() {} };
+  const session = await new SupplierSession({ browser, supplier, gate, kill, audit }).start();
+  const open = async (name) => {
+    await session.act('goto', { url: supplier.origin });
+    return Object.entries((await session.snapshot()).elements).find(([, element]) => element.name === name)[0];
+  };
+  await assert.rejects(session.act('type', { ref: await open('Email'), text: 'synthetic@example.test' }),
+    (err) => err instanceof DeniedError && err.decision.rule === 'T3');
+  for (const name of ['Add to cart', 'Subscribe']) {
+    const ref = await open(name);
+    await session.act('click', { ref }).catch((err) => assert.match(err.message, /blocked|failed/i));
+  }
+  await assert.rejects(session.act('click', { ref: await open('Place order') }),
+    (err) => err instanceof DeniedError && err.decision.rule === 'C3');
+  assert.deepEqual(entries.filter((e) => e.type === 'gate.deny' && e.data.rule === 'R4')
+    .map((e) => new URL(e.data.action.url).pathname), ['/cart/add', '/subscribe']);
+  assert.equal(sandbox.states.tessellate.requests.filter(({ method }) => method !== 'GET').length, 0);
+});
+
+test('guest jobs on loopback do not inherit sandbox login credentials', async () => {
+  const { validateJob } = await import('../src/job.js');
+  const guest = { id: 'guest', origin: 'http://127.0.0.1:1234' };
+  const signedIn = { ...guest, id: 'signed-in', account: {} };
+  validateJob({ id: 'paper', stop_only: true, budget: 20, items: [{ id: 'paper', want: 'paper', quantity: 1 }], suppliers: [guest, signedIn] }, { env: {} });
+  assert.deepEqual(guest.credentials, { username: '', password: '' });
+  assert.ok(signedIn.credentials.username);
+  assert.ok(signedIn.credentials.password);
+});
