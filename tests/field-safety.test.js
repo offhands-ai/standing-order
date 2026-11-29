@@ -22,7 +22,7 @@ test('unknown storefront orders, contact submissions and cart writes cannot reac
     ports: { northgate: 0, larkfield: 0, tessellate: 0, control: 0 },
     fixture: ({ req, res, send }) => send(res, 200, req.method === 'GET' ? `
       <form action="/cart/add" method="post"><input type="hidden" name="sku" value="paper"><label>Qty <input name="qty" type="number" value="1"></label><button>Add to cart</button></form>
-      <form action="/subscribe" method="post"><label>Email <input type="email" name="email"></label><button>Subscribe</button></form>
+      <form action="/subscribe" method="post"><label>Email <input type="email" name="email" value="fixture@example.test"></label><button>Subscribe</button></form>
       <form action="/checkout/place" method="post"><button>Place order</button></form>` : 'Saved'),
   });
   t.after(() => sandbox.stop());
@@ -48,8 +48,9 @@ test('unknown storefront orders, contact submissions and cart writes cannot reac
   }
   await assert.rejects(session.act('click', { ref: await open('Place order') }),
     (err) => err instanceof DeniedError && err.decision.rule === 'C3');
-  assert.deepEqual(entries.filter((e) => e.type === 'gate.deny' && e.data.rule === 'R4')
-    .map((e) => new URL(e.data.action.url).pathname), ['/cart/add', '/subscribe']);
+  const writes = entries.filter((e) => e.type === 'gate.deny' && e.data.rule === 'R4').map((e) => e.data.action);
+  assert.deepEqual(writes.map(({ url }) => new URL(url).pathname), ['/cart/add', '/subscribe']);
+  assert.equal(new URLSearchParams(writes[1].postData).get('email'), 'fixture@example.test');
   assert.equal(sandbox.states.tessellate.requests.filter(({ method }) => method !== 'GET').length, 0);
 });
 
