@@ -5,51 +5,90 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Standing Order monitor</title>
 <style>
-  :root { --bg:#f6f5f1; --card:#fff; --ink:#1c1b19; --mute:#6b6862; --line:#dcd9d1; --red:#b3261e; --green:#1f6f43; --amber:#8a5a00; --model:#3d3a34; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#161513; --card:#201f1c; --ink:#ecebe6; --mute:#a09c93; --line:#3a3833; --red:#ff8a80; --green:#7fd4a3; --amber:#f0c060; --model:#d6d2c8; } }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 system-ui, sans-serif; }
-  header { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--card); position:sticky; top:0; z-index:5; }
-  h1 { font-size:16px; margin:0; }
-  .stat { display:flex; flex-direction:column; }
-  .stat b { font-size:15px; font-variant-numeric:tabular-nums; }
-  .stat span { font-size:12px; color:var(--mute); }
+  @font-face { font-family:'IBM Plex Sans'; font-weight:400; src:url('/font?name=sans-400') format('woff2'); }
+  @font-face { font-family:'IBM Plex Sans'; font-weight:500; src:url('/font?name=sans-500') format('woff2'); }
+  @font-face { font-family:'IBM Plex Sans'; font-weight:600; src:url('/font?name=sans-600') format('woff2'); }
+  @font-face { font-family:'IBM Plex Mono'; font-weight:400; src:url('/font?name=mono-400') format('woff2'); }
+  :root { --bg:#fbfbfa; --ink:#171716; --mute:#6c6b67; --faint:#9b9a95; --line:#e4e3df; --wash:#f1f0ed; --red:#b3261e; --green:#1d6b47; --amber:#8a5a00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --ink:#ecebe7; --mute:#a3a29c; --faint:#75746f; --line:#33322f; --wash:#21201e; --red:#ff8a80; --green:#7fd4a3; --amber:#f0c060; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 'IBM Plex Sans', system-ui, sans-serif; }
+  code, .mono { font-family:'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace; font-size:.86em; overflow-wrap:anywhere; }
+  header { display:flex; gap:14px; align-items:center; padding:10px 20px; border-bottom:1px solid var(--line); background:var(--bg); position:sticky; top:0; z-index:5; }
+  h1 { font-size:16px; font-weight:600; margin:0; }
+  #status { color:var(--mute); }
   .spacer { flex:1; }
-  button { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
-  button.kill { background:var(--red); border-color:var(--red); color:#fff; font-weight:700; }
+  select { font:inherit; font-size:13px; color:var(--mute); background:transparent; border:0; }
+  button { font:inherit; font-weight:500; padding:7px 14px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--ink); cursor:pointer; }
+  button.kill { background:var(--red); border-color:var(--red); color:#fff; font-weight:600; }
   button.ok { background:var(--green); border-color:var(--green); color:#fff; font-weight:600; }
   button:disabled { opacity:.5; cursor:not-allowed; }
-  main { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:14px; padding:14px 16px; }
+  main { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:32px; padding:18px 20px 28px; align-items:start; }
   @media (max-width: 900px) { main { grid-template-columns:1fr; } }
-  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
-  section h2 { font-size:15px; margin:0 0 8px; color:var(--ink); }
-  #log { font:12px/1.5 ui-monospace, Menlo, Consolas, monospace; max-height:74vh; overflow:auto; }
-  #log div { padding:1px 4px; white-space:pre-wrap; overflow-wrap:anywhere; border-left:3px solid transparent; }
-  #log .deny { color:var(--red); border-left-color:var(--red); font-weight:600; }
-  #log .flag { color:var(--amber); border-left-color:var(--amber); }
-  #log .allow { color:var(--mute); }
-  #log .model { color:var(--model); }
-  #log .head { font-weight:600; margin-top:4px; }
-  img { max-width:100%; border:1px solid var(--line); border-radius:4px; display:block; }
-  table { border-collapse:collapse; width:100%; margin:8px 0; }
-  td, th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
-  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
-  .banner { padding:10px 12px; border-radius:6px; margin-bottom:10px; font-weight:600; }
-  .banner.red { background:var(--red); color:#fff; }
-  code { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12px; overflow-wrap:anywhere; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  h2 { font-size:15px; font-weight:600; margin:0 0 6px; }
   .mute { color:var(--mute); }
+  .banner { padding:10px 12px; border-radius:6px; margin-bottom:12px; font-weight:600; background:var(--red); color:#fff; }
+
+  /* The order, as the request the agent is working on. */
+  #task { padding-bottom:12px; margin-bottom:6px; border-bottom:1px solid var(--line); }
+  #task h2 { font-size:19px; }
+  #task ul { margin:6px 0 0; padding:0; list-style:none; color:var(--mute); }
+
+  /* Work, one row per goal. A row opens to show every step, the gate's verdict and the result. */
+  #feed { max-height:calc(100vh - 215px); overflow:auto; padding-right:6px; }
+  .supplier { font-weight:600; margin:14px 0 2px; }
+  details.goal { border-bottom:1px solid var(--line); }
+  details.goal > summary { list-style:none; cursor:pointer; padding:7px 0; display:grid; grid-template-columns:18px minmax(0,1fr) auto; gap:8px; align-items:baseline; }
+  details.goal > summary::-webkit-details-marker { display:none; }
+  .mark { color:var(--faint); text-align:center; }
+  .goal.done .mark { color:var(--green); }
+  .goal.failed .mark, .goal.stopped .mark { color:var(--red); }
+  .goal .meta { color:var(--faint); font-size:13px; white-space:nowrap; }
+  .goal .meta::after { content:' ›'; }
+  .goal[open] .meta::after { content:' ⌄'; }
+  .goal .live { grid-column:2 / 4; color:var(--mute); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .goal.running .live { background:linear-gradient(90deg, var(--mute) 35%, var(--line) 50%, var(--mute) 65%); background-size:220% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:sweep 1.6s linear infinite; }
+  @keyframes sweep { from { background-position:110% 0; } to { background-position:-110% 0; } }
+  @media (prefers-reduced-motion: reduce) { .goal.running .live { animation:none; color:var(--mute); background:none; } }
+  .answer { grid-column:2 / 4; font-size:14px; color:var(--mute); }
+  .steps { margin:0 0 10px 26px; padding:0; list-style:none; font-size:13.5px; border-left:1px solid var(--line); }
+  .steps li { padding:3px 0 3px 12px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; }
+  .steps .verdict { color:var(--faint); font-size:12.5px; white-space:nowrap; }
+  .steps .deny, .note.deny { color:var(--red); font-weight:500; }
+  .steps .flag, .note.flag { color:var(--amber); }
+  .steps .sub { color:var(--mute); }
+  .note { padding:7px 0 7px 26px; border-bottom:1px solid var(--line); }
+  .note.head { font-weight:500; }
+
+  /* Model text and the run report are markdown. */
+  .md p { margin:0 0 6px; } .md p:last-child { margin-bottom:0; }
+  .md h3, .md h4 { font-size:15px; font-weight:600; margin:14px 0 4px; }
+  .md ul { margin:0 0 6px; padding-left:18px; }
+  .md pre { background:var(--wash); padding:8px 10px; border-radius:6px; overflow:auto; }
+  table { border-collapse:collapse; width:100%; margin:6px 0 8px; font-size:14px; }
+  td, th { text-align:left; padding:5px 14px 5px 0; border-bottom:1px solid var(--line); font-weight:400; vertical-align:top; }
+  td:last-child, th:last-child { padding-right:0; }
+  th { color:var(--mute); font-size:13px; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+
+  #approval { padding:4px 0 16px; margin-bottom:10px; border-bottom:1px solid var(--line); }
+  #approval h2 { font-size:19px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  aside { position:sticky; top:66px; }
+  aside > div { margin-bottom:22px; }
+  #url { color:var(--mute); margin-bottom:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  img { max-width:100%; border:1px solid var(--line); border-radius:6px; display:block; }
+  #rawlog { margin-top:16px; color:var(--mute); }
+  #rawlog summary { cursor:pointer; }
+  #log { font:12px/1.5 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace; max-height:50vh; overflow:auto; margin-top:6px; }
+  #log div { padding:1px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+  #log .deny { color:var(--red); } #log .flag { color:var(--amber); } #log .head { color:var(--ink); }
 </style>
 </head>
 <body>
 <header>
   <h1>Standing Order</h1>
-  <div class="stat"><b id="s-status">-</b><span>status</span></div>
-  <div class="stat"><b id="s-phase">-</b><span>phase</span></div>
-  <div class="stat"><b id="s-step">-</b><span>current step</span></div>
-  <div class="stat"><b id="s-calls">0</b><span>model calls</span></div>
-  <div class="stat"><b id="s-cost">$0</b><span>cost so far</span></div>
-  <div class="stat"><b id="s-deny">0</b><span>refused by gate</span></div>
+  <span id="status" role="status">-</span>
   <div class="spacer"></div>
   <select id="runs" aria-label="Run"></select>
   <button id="trigger" hidden>Run now</button>
@@ -58,15 +97,18 @@
 </header>
 <main>
   <div>
-    <div id="latch" class="banner red" hidden>Kill switch is latched. Nothing runs and nothing is placed until it is cleared.</div>
-    <div id="trigger-error" class="banner red" role="status" hidden></div>
-    <section id="approval" hidden></section>
-    <section><h2>Run log (hash-chained)</h2><div id="log" aria-live="polite"></div></section>
+    <div id="latch" class="banner" hidden>Kill switch is latched. Nothing runs and nothing is placed until it is cleared.</div>
+    <div id="trigger-error" class="banner" role="status" hidden></div>
+    <div id="approval" hidden></div>
+    <div id="task" hidden></div>
+    <div id="feed" aria-live="polite"></div>
+    <div id="report" class="md" hidden></div>
+    <details id="rawlog"><summary>Run log, <span id="log-count">0</span> entries, each chained to the one before by hash</summary><div id="log"></div></details>
   </div>
-  <div>
-    <section id="browser-view"><h2>What the browser shows</h2><img id="live" alt="Latest view of the agent's browser"><p class="mute" id="live-none">No picture yet.</p></section>
-    <section style="margin-top:14px"><h2 id="cmp-title">Comparison</h2><div id="cmp" class="mute">Not reached yet.</div></section>
-  </div>
+  <aside>
+    <div id="browser-view"><h2>What the agent's browser shows</h2><div id="url" class="mono"></div><img id="live" alt="Latest view of the agent's browser"><p class="mute" id="live-none">No picture yet.</p></div>
+    <div><h2 id="cmp-title">Comparison</h2><div id="cmp" class="mute">Not reached yet.</div></div>
+  </aside>
 </main>
 <script>
 const TOKEN = '__TOKEN__';
@@ -76,27 +118,214 @@ const money = (minor, currency = 'GBP') => {
   return esc(formatter.format(minor / 10 ** formatter.resolvedOptions().maximumFractionDigits));
 };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-let current = null, source = null, denies = 0, pinned = false;
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+let current = null, source = null, denies = 0, pinned = false, feed = null, reportFor = null;
 const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-monitor-token': TOKEN }, body: JSON.stringify(body || {}) }).then((r) => r.json());
+
+// Markdown to HTML. The text is escaped first and only these constructs are rebuilt, so nothing the model or a page wrote can become markup.
+function md(text) {
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
+  const cells = (line) => line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+  const lines = String(text).split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const code = [];
+      while (++i < lines.length && !/^```/.test(lines[i])) code.push(lines[i]);
+      out.push('<pre><code>' + esc(code.join('\n')) + '</code></pre>');
+    } else if (/^\|/.test(line) && /^\|[\s:|-]+\|$/.test(lines[i + 1] || '')) {
+      const head = cells(line);
+      const rows = [];
+      for (i += 2; i < lines.length && /^\|/.test(lines[i]); i++) rows.push(cells(lines[i]));
+      i--;
+      out.push('<table><tr>' + head.map((c) => '<th>' + inline(c) + '</th>').join('') + '</tr>' + rows.map((r) => '<tr>' + r.map((c) => '<td>' + inline(c) + '</td>').join('') + '</tr>').join('') + '</table>');
+    } else if (/^#{1,4} /.test(line)) {
+      out.push('<h' + (line.startsWith('# ') ? 3 : 4) + '>' + inline(line.replace(/^#+ /, '')) + '</h' + (line.startsWith('# ') ? 3 : 4) + '>');
+    } else if (/^[-*] /.test(line)) {
+      const items = [];
+      for (; i < lines.length && /^[-*] /.test(lines[i]); i++) items.push('<li>' + inline(lines[i].slice(2)) + '</li>');
+      i--;
+      out.push('<ul>' + items.join('') + '</ul>');
+    } else if (line.trim()) {
+      const para = [line];
+      while (i + 1 < lines.length && lines[i + 1].trim() && !/^(#{1,4} |[-*] |\||```)/.test(lines[i + 1])) para.push(lines[++i]);
+      out.push('<p>' + inline(para.join(' ')) + '</p>');
+    }
+  }
+  return out.join('');
+}
+
+const goalTitle = (d) => {
+  const first = d.goal.split('\n')[0];
+  if (d.kind === 'sign_in') return 'Sign in';
+  if (d.kind === 'find_offers') return 'Find ' + (first.match(/for: (.+?)\. We need/)?.[1] || 'the item');
+  if (d.kind === 'add_line') return 'Add to cart: ' + (first.match(/exactly (\d+) of this listing into the cart: "([^"]+)"/)?.slice(1).join(' × ') || 'one line');
+  if (d.kind === 'checkout') return 'Open the checkout and read the cart back';
+  return d.kind.replace(/_/g, ' ');
+};
+const stepText = (d) => {
+  const a = d.args || {};
+  if (d.tool === 'goto') return 'Opening ' + (a.url || 'a page');
+  if (d.tool === 'type') return 'Typing "' + (a.text ?? '') + '"';
+  if (d.tool === 'click') return 'Clicking';
+  if (d.tool === 'select') return 'Choosing ' + (a.option ?? a.value ?? 'an option');
+  if (d.tool === 'fill_credential') return 'Filling the account ' + (a.field || 'field');
+  if (d.tool === 'record_offer') return 'Recording a listing: ' + [a.title, a.pack, a.price_text].filter(Boolean).join(', ');
+  if (d.tool === 'report_cart') return 'Reporting what the cart shows';
+  if (d.tool === 'done') return 'Finishing this goal';
+  if (d.tool === 'give_up') return 'Giving up on this goal';
+  return d.tool;
+};
+const sentence = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// Builds the work feed from the run's log entries, in order.
+function newFeed(root) {
+  let suppliers = {}, lastSupplier = null, goal = null;
+  const name = (id) => suppliers[id] || id;
+  const open = (title) => {
+    const box = el('details', 'goal running');
+    const summary = el('summary');
+    const mark = el('span', 'mark', '○');
+    const metaNode = el('span', 'meta');
+    const liveNode = el('div', 'live', 'Thinking');
+    summary.append(mark, el('span', '', title), metaNode, liveNode);
+    const steps = el('ul', 'steps');
+    box.append(summary, steps);
+    goal = { box, summary, mark, meta: metaNode, live: liveNode, list: steps, steps: 0, denied: 0, flags: 0, row: null };
+    meta();
+    add(box);
+  };
+  const stick = () => root.scrollTop + root.clientHeight >= root.scrollHeight - 40;
+  const add = (node) => { const s = stick(); root.append(node); if (s) root.scrollTop = root.scrollHeight; return node; };
+  const closeGoal = (state, text) => {
+    if (!goal) return;
+    goal.box.className = 'goal ' + state;
+    goal.mark.textContent = state === 'done' ? '✓' : '×';
+    goal.live.remove();
+    if (text) { const a = el('div', 'answer md'); a.innerHTML = md(text); goal.summary.append(a); }
+    goal = null;
+  };
+  const meta = () => {
+    const parts = [goal.steps + (goal.steps === 1 ? ' step' : ' steps')];
+    if (goal.denied) parts.push(goal.denied + ' refused');
+    if (goal.flags) parts.push(goal.flags + ' flagged');
+    goal.meta.textContent = parts.join(' · ');
+  };
+  const live = (text) => { goal.live.textContent = text; };
+  return (e) => {
+    const d = e.d || {};
+    if (e.type === 'run.start') {
+      for (const s of d.job?.suppliers || []) suppliers[s.id] = s.name;
+      const items = d.job?.items || [];
+      const task = $('task');
+      task.hidden = false;
+      task.innerHTML = '<h2>' + esc(items.length + (items.length === 1 ? ' item' : ' items') + ' to order') + '</h2><div class="mute">Budget ' + esc((d.job.currency || '') + ' ' + d.job.budget) + ' · ' + Object.keys(suppliers).length + ' suppliers to compare · ' + esc(d.model) + '</div>'
+        + '<ul>' + items.map((i) => '<li>' + esc(i.quantity + ' ' + i.unit + ' · ' + i.want) + '</li>').join('') + '</ul>';
+      return;
+    }
+    if (e.type === 'goal.start') {
+      closeGoal('stopped');
+      if (d.supplier !== lastSupplier) { lastSupplier = d.supplier; add(el('div', 'supplier', name(d.supplier))); }
+      return open(goalTitle(d));
+    }
+    if (e.type === 'place.start') {
+      closeGoal('stopped');
+      if (d.supplier !== lastSupplier) { lastSupplier = d.supplier; add(el('div', 'supplier', name(d.supplier))); }
+      open('Place the approved order');
+      return live('Reopening the checkout and checking it against the approval');
+    }
+    if (goal && e.type === 'place.sent') {
+      goal.steps++;
+      goal.list.append(el('li', '', d.sent ? 'Sent the order once. The shop answered ' + d.response_status + '.' : 'The order was not sent.'));
+      meta();
+      return live('Looking for the new order in the shop\'s order list');
+    }
+    if (goal && e.type === 'place.outcome') return closeGoal(d.status === 'placed' ? 'done' : 'failed', d.detail || d.reason || d.status);
+    if (goal && e.type === 'model.step') {
+      goal.steps++;
+      const li = el('li');
+      const text = el('span', '', stepText(d));
+      const verdict = el('span', 'verdict');
+      li.append(text, verdict);
+      li.title = '#' + e.seq + ' ' + e.hash;
+      goal.list.append(li);
+      goal.row = { li, text, verdict };
+      meta(); live(stepText(d));
+      return;
+    }
+    if (goal && (e.type === 'gate.allow' || e.type === 'gate.deny')) {
+      const deny = e.type === 'gate.deny';
+      if (deny) goal.denied++;
+      if (goal.row) {
+        goal.row.verdict.textContent = (deny ? 'refused · ' : 'allowed · ') + d.rule + ' ' + d.reason;
+        if (deny) { goal.row.verdict.className = 'verdict deny'; goal.box.open = true; }
+      } else {
+        const li = el('li', deny ? 'deny' : 'sub', (deny ? 'Refused by the gate: ' : 'Allowed by the gate: ') + d.rule + ' ' + d.reason);
+        goal.list.append(li);
+      }
+      meta();
+      return;
+    }
+    if (goal && e.type === 'tool.result') {
+      if (goal.row && !['done', 'record_offer'].includes(d.tool)) goal.row.text.textContent = sentence(d.result || '');
+      if (goal.row && !d.ok) goal.row.text.className = 'deny';
+      if (d.url) $('url').textContent = d.url;
+      goal.row = null;
+      live('Thinking');
+      return;
+    }
+    if (goal && e.type === 'goal.end') return closeGoal(d.status === 'done' ? 'done' : 'failed', d.summary || d.status);
+    if (goal && (e.type.startsWith('flag.') || e.type === 'offer.ungrounded' || e.type === 'offer.rejected')) {
+      goal.flags++;
+      const text = e.type === 'flag.hidden_text' ? 'Text on the page that a person cannot see, kept away from the model: ' + String(d.text || '').slice(0, 90) : e.line;
+      goal.list.append(el('li', 'flag', text));
+      meta();
+      return;
+    }
+    if (e.type === 'offer.recorded' || e.type === 'survey.item' || e.type === 'kill.cancelled_pending' || e.type === 'place.poll') return;
+    if (e.type === 'run.end') return closeGoal('stopped');
+    if (e.type === 'gate.allow') return;
+    const text = e.type === 'kill.tripped' ? 'Stopped by ' + d.by + '. Everything in flight was cancelled.'
+      : e.type === 'compare.result' ? 'Compared the suppliers in code. ' + (d.ranked?.length ? 'Cheapest that can fill the whole list: ' + name(d.ranked[0]) + '.' : 'No supplier can fill the whole list.')
+      : e.type === 'approval.requested' ? 'Stopped at the checkout and asked for approval: ' + name(d.supplier) + ', total ' + new Intl.NumberFormat('en-GB', { style: 'currency', currency: d.currency || 'GBP' }).format(d.total / 100) + '.'
+      : e.type === 'approval.decided' ? sentence(d.status) + ' by ' + d.by + '.'
+      : e.line.trim().replace(/^\[\w+\] /, '');
+    if (goal && !e.type.startsWith('kill.')) { goal.list.append(el('li', e.cls === 'deny' ? 'deny' : e.cls === 'flag' ? 'flag' : 'sub', sentence(text))); return; }
+    if (e.type.startsWith('kill.')) closeGoal('stopped');
+    add(el('div', 'note ' + e.cls, sentence(text)));
+  };
+}
 
 function follow(id) {
   if (id === current) return;
-  current = id; denies = 0;
-  $('log').textContent = '';
+  current = id; denies = 0; reportFor = null;
+  for (const node of ['log', 'feed', 'task', 'report', 'url']) $(node).textContent = '';
+  $('task').hidden = true; $('report').hidden = true;
+  feed = newFeed($('feed'));
   if (source) source.close();
   source = new EventSource('/events?run=' + encodeURIComponent(id));
+  let count = 0;
   source.onmessage = (m) => {
     const e = JSON.parse(m.data);
-    if (e.type === 'gate.deny') $('s-deny').textContent = ++denies;
-    const log = $('log');
-    const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
-    const div = document.createElement('div');
-    div.className = e.cls;
-    div.textContent = e.ts.slice(11, 19) + '  ' + e.line;
-    div.title = '#' + e.seq + ' ' + e.hash;
-    log.append(div);
-    if (stick) log.scrollTop = log.scrollHeight;
+    if (e.type === 'gate.deny') denies++;
+    feed(e);
+    const div = el('div', e.cls, e.ts.slice(11, 19) + '  ' + e.hash + '  ' + e.line);
+    $('log').append(div);
+    $('log-count').textContent = ++count;
   };
+}
+
+// When a run has ended, its written summary is shown as the agent's report.
+async function report(run) {
+  if (reportFor === run.runId + run.status) return;
+  reportFor = run.runId + run.status;
+  const text = await fetch('/summary?run=' + encodeURIComponent(run.runId)).then((r) => (r.ok ? r.text() : '')).catch(() => '');
+  const sections = text.split(/\n(?=## )/).filter((s) => !/^## (Order waiting|Comparison)/.test(s));
+  if (!sections.length) return;
+  sections[0] = sections[0].replace(/^# .*\n/, '### Report\n');
+  $('report').innerHTML = md(sections.join('\n'));
+  $('report').hidden = false;
 }
 
 function renderApproval(a, run, busy) {
@@ -107,17 +336,17 @@ function renderApproval(a, run, busy) {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const pending = a.status === 'pending';
-  box.innerHTML = '<h2>Order ' + (pending ? 'waiting for your decision' : esc(a.status)) + '</h2>'
-    + '<p><b>' + esc(a.supplier.name) + '</b> · total ' + money(a.cart.total, a.cart.currency) + '</p>'
+  box.innerHTML = '<h2>Order ' + (pending ? 'waiting for your decision' : a.status === 'used' ? 'approved and sent' : esc(a.status)) + '</h2>'
+    + '<div>' + esc(a.supplier.name) + ' · total ' + money(a.cart.total, a.cart.currency) + '</div>'
     + '<table><tr><th class="n">Qty</th><th>Product</th><th>Pack</th><th class="n">Unit</th><th class="n">Line</th></tr>'
     + a.cart.lines.map((l) => '<tr><td class="n">' + l.quantity + '</td><td>' + esc(l.title) + '</td><td>' + esc(l.pack) + '</td><td class="n">' + money(l.unit_price, a.cart.currency) + '</td><td class="n">' + money(l.line_total, a.cart.currency) + '</td></tr>').join('')
-    + '</table><p>Subtotal ' + money(a.cart.subtotal, a.cart.currency) + ' · delivery ' + money(a.cart.delivery, a.cart.currency) + ' · VAT added ' + money(a.cart.vat, a.cart.currency) + ' · <b>total ' + money(a.cart.total, a.cart.currency) + '</b></p>'
-    + '<ul>' + (a.notes || []).map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>'
-    + '<p class="mute">Approving covers exactly this cart on exactly this page: <code>' + a.hash + '</code></p>'
+    + '</table><div>Subtotal ' + money(a.cart.subtotal, a.cart.currency) + ' · delivery ' + money(a.cart.delivery, a.cart.currency) + ' · VAT added ' + money(a.cart.vat, a.cart.currency) + ' · total ' + money(a.cart.total, a.cart.currency) + '</div>'
+    + ((a.notes || []).length ? '<div class="md"><ul>' + a.notes.map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul></div>' : '')
+    + '<div class="mute">Approving covers exactly this cart on exactly this page: <code>' + a.hash + '</code></div>'
     + (a.outcome ? '<p><b>Placement: ' + esc(a.outcome.status) + '</b> ' + esc(a.outcome.detail || '') + '</p>' : '')
     + (pending && busy ? '<p class="mute">The run is closing its browsers. The decision opens when it has finished.</p>' : '')
     + (pending && !busy ? '<div class="row"><button class="ok" id="approve">Approve and place this order</button><button id="reject">Reject</button></div>' : '')
-    + '<details style="margin-top:10px"' + (pending ? ' open' : '') + '><summary>The checkout page as the agent read it</summary><img alt="Checkout page screenshot" src="/shot?name=checkout&run=' + encodeURIComponent(run) + '"></details>';
+    + '<details style="margin-top:10px"><summary>The checkout page as the agent read it</summary><img alt="Checkout page screenshot" src="/shot?name=checkout&run=' + encodeURIComponent(run) + '"></details>';
   if (pending && !busy) {
     const decide = async (path) => {
       $('approve').disabled = true;
@@ -132,6 +361,8 @@ function renderApproval(a, run, busy) {
   }
 }
 
+const STATUS = { running: 'Working', awaiting_approval: 'Waiting for your decision', checkout_hold: 'Stopped at checkout', placed: 'Order placed', killed: 'Stopped by Kill', no_order: 'Ended with no order', failed: 'Failed' };
+
 async function tick() {
   const want = pinned ? $('runs').value : '';
   const s = await fetch('/api/state' + (want ? '?run=' + encodeURIComponent(want) : '')).then((r) => r.json()).catch(() => null);
@@ -144,14 +375,14 @@ async function tick() {
     if (pinned && s.runs.includes(keep)) sel.value = keep;
   }
   const r = s.run;
-  if (!r) { $('s-status').textContent = 'no runs yet'; return; }
+  if (!r) { $('status').textContent = 'No runs yet'; return; }
   if (!pinned) sel.value = r.runId;
   follow(r.runId);
-  $('s-status').textContent = [r.status, r.interface, r.stage].filter(Boolean).join(' · ');
-  $('s-phase').textContent = (r.phase || '-') + (r.supplier && r.phase !== 'finished' ? ' · ' + r.supplier : '');
-  $('s-step').textContent = r.step && r.status === 'running' ? r.step.goal + ' ' + r.step.step + '/' + r.step.maxSteps : '-';
-  $('s-calls').textContent = r.cost ? r.cost.calls : 0;
-  $('s-cost').textContent = '$' + (r.cost ? r.cost.usd : 0);
+  const parts = [STATUS[r.status] || String(r.status).replace(/_/g, ' ')];
+  if (r.status === 'running' && r.step) parts.push(r.step.goal.replace(/_/g, ' ') + ', step ' + r.step.step + ' of up to ' + r.step.maxSteps);
+  parts.push((r.cost ? r.cost.calls : 0) + ' model calls', '$' + (r.cost ? r.cost.usd : 0));
+  if (denies) parts.push(denies + ' refused by the gate');
+  $('status').textContent = parts.join(' · ');
   const merchant = r.interface?.startsWith('merchant_protocol:');
   $('cmp-title').textContent = merchant ? 'Cart readback' : 'Comparison';
   $('browser-view').hidden = !!merchant;
@@ -166,7 +397,7 @@ async function tick() {
   if (r.readback?.lines) {
     const cart = r.readback;
     const detail = cart.lines.map((line) => esc(line.quantity) + ' × ' + esc(line.title) + ' · ' + money(line.unit_price, cart.currency) + ' each').join(', ');
-    $('cmp').insertAdjacentHTML('beforeend', '<p><b>Cart readback ' + (cart.verified ? 'matched' : 'mismatch or unreadable') + '</b> · ' + (detail || 'No readable lines') + '</p>');
+    $('cmp').insertAdjacentHTML('beforeend', '<p>Cart readback ' + (cart.verified ? 'matched' : 'mismatch or unreadable') + ' · ' + (detail || 'No readable lines') + '</p>');
   }
   if (!merchant) {
     const img = $('live');
@@ -174,6 +405,7 @@ async function tick() {
     probe.onload = () => { img.src = probe.src; $('live-none').hidden = true; };
     probe.src = '/shot?name=live&run=' + encodeURIComponent(r.runId) + '&t=' + Date.now();
   }
+  if (r.status !== 'running') report(r);
   renderApproval(s.approval, r.runId, s.busy);
 }
 $('runs').onchange = () => { pinned = true; current = null; tick(); };

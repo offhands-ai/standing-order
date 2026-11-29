@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { chromium } from 'playwright';
 import { collect } from '../src/browser/snapshot.js';
 import { browserOfferPrice, checkCart, checkoutEntry } from '../src/agent/workflow.js';
@@ -199,4 +202,41 @@ test('a typed quantity the page has not saved does not verify the cart', async (
   await session.act('click', { ref: ref(snap, /^Update LK-CF-1$/) });
   snap = await session.snapshot();
   assert.equal(readBrowserCart(snap, plan, 'GBP').verified, true);
+});
+
+test('the monitor folds each goal into one row that opens to its steps, and renders model text as markdown without markup', async (t) => {
+  const { startMonitor } = await import('../src/monitor/server.js');
+  const { AuditLog } = await import('../src/audit/log.js');
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'so-monitor-page-'));
+  const runDir = path.join(runsDir, '20261129T000000Z-page');
+  fs.mkdirSync(runDir);
+  fs.writeFileSync(path.join(runDir, 'run.json'), JSON.stringify({ runId: '20261129T000000Z-page', status: 'no_order', currency: 'GBP', cost: { calls: 2, usd: 0.001 } }));
+  fs.writeFileSync(path.join(runDir, 'summary.md'), '# Run\n\nOutcome: **no_order**.\n\n## Actions refused by the gate\n\n- N2: another site\n');
+  const log = new AuditLog(path.join(runDir, 'audit.jsonl'));
+  log.append('run.start', { run: 'r', model: 'm', job: { id: 'j', budget: 10, currency: 'GBP', items: [{ quantity: 1, unit: 'box', want: 'paper' }], suppliers: [{ id: 's', name: 'Shop One' }] } });
+  log.append('goal.start', { supplier: 's', kind: 'sign_in', goal: 'Sign in.' });
+  log.append('model.step', { supplier: 's', goal: 'sign_in', step: 1, tool: 'goto', args: { url: 'http://elsewhere.test/' } });
+  log.append('gate.deny', { action: { kind: 'navigate', url: 'http://elsewhere.test/' }, rule: 'N2', reason: 'another site' });
+  log.append('tool.result', { supplier: 's', tool: 'goto', ok: false, result: 'refused' });
+  log.append('model.step', { supplier: 's', goal: 'sign_in', step: 2, tool: 'done', args: {} });
+  log.append('tool.result', { supplier: 's', tool: 'done', ok: true, result: 'x' });
+  log.append('goal.end', { supplier: 's', kind: 'sign_in', status: 'done', summary: 'Signed in as **buyer** <img src=x onerror=alert(1)>', steps: 2 });
+  log.append('run.end', { status: 'no_order', cost: { calls: 2, usd: 0.001 } });
+
+  const mon = await startMonitor({ runsDir, port: 0 });
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+  t.after(async () => { await browser.close(); await mon.close(); });
+  const page = await browser.newPage();
+  await page.goto(mon.url);
+  const goal = page.locator('details.goal');
+  await goal.locator('.answer').waitFor();
+  assert.equal(await goal.count(), 1);
+  assert.equal(await goal.locator('.answer b').textContent(), 'buyer');
+  assert.equal(await goal.locator('.answer img').count(), 0, 'text from the model stays text');
+  assert.match(await goal.locator('.meta').textContent(), /2 steps · 1 refused/);
+  assert.equal(await goal.locator('.steps li').first().isVisible(), true, 'a refusal opens the row');
+  assert.match(await goal.locator('.steps .verdict').first().textContent(), /refused · N2 another site/);
+  await page.locator('#report h4').first().waitFor();
+  assert.match(await page.locator('#report').textContent(), /Actions refused by the gate/);
+  assert.equal((await fetch(mon.url + 'font?name=sans-400')).headers.get('content-type'), 'font/woff2');
 });

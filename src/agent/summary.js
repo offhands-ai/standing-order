@@ -57,6 +57,12 @@ export function describe(e) {
       return `APPROVAL REQUESTED ${d.hash.slice(0, 12)}: ${d.supplier}, total ${formatMoney(d.total, d.currency)}`;
     case 'approval.decided':
       return `Approval ${d.hash?.slice(0, 12)} ${d.status} by ${d.by}`;
+    case 'place.start':
+      return `Placing the approved order ${d.approval?.slice(0, 12)} at ${d.supplier}`;
+    case 'place.sent':
+      return `  order ${d.sent ? `sent once, the shop answered ${d.response_status}` : 'not sent'}`;
+    case 'place.outcome':
+      return `Placement ${d.status}${d.detail ? `: ${d.detail}` : ''}`;
     case 'kill.tripped':
       return `KILL SWITCH tripped by ${d.by}`;
     case 'kill.cancelled_pending':
@@ -159,7 +165,9 @@ export function writeSummary(runDir) {
     const seen = new Set();
     for (const f of s.flags) {
       const { url, ...rest } = f.data;
-      const line = `- ${f.type.slice(5)}: ${JSON.stringify(rest).slice(0, 240)}`;
+      const line = f.type === 'flag.hidden_text' && rest.text
+        ? `- hidden text (${rest.why}): "${String(rest.text).slice(0, 200)}"`
+        : `- ${f.type.slice(5)}: ${JSON.stringify(rest).slice(0, 240)}`;
       if (seen.has(line) || seen.size >= 20) continue;
       seen.add(line);
       w(`${line} (first at ${url})`);
