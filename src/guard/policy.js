@@ -90,8 +90,18 @@ export function decide(action, ctx) {
       }
       if (!/^https?:$/.test(u.protocol)) return deny('N2', `scheme ${u.protocol} is not allowed`);
       if (u.origin !== supplier.origin) return deny('N1', `${u.origin} is not this supplier's site`);
-      const leak = containsSecret(decodeURIComponent(action.url), secrets);
+      let decoded = action.url;
+      try {
+        decoded = decodeURIComponent(action.url);
+      } catch {
+        /* keep the raw form */
+      }
+      const leak = containsSecret(decoded, secrets);
       if (leak) return deny('R2', `the URL contains ${leak}`);
+      // Opening an order-placing address directly is refused whatever the method.
+      if ((isCommitRequest('POST', u.href, supplier) || (supplier.commit || []).some((c) => c.trim().split(/\s+/)[1] === u.pathname)) && !ctx.approval) {
+        return deny('C3', 'this address places the order, and no approval exists for it');
+      }
       return allow('N1', 'same site');
     }
 

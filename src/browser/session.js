@@ -41,6 +41,8 @@ export class SupplierSession {
     this.snap = null;
     this.pending = null;
     this.seenFlags = new Set();
+    this.sent = 0;
+    this.commit = null;
   }
 
   async start() {
@@ -55,14 +57,25 @@ export class SupplierSession {
     this.context.setDefaultTimeout(ACTION_TIMEOUT);
     this.context.setDefaultNavigationTimeout(NAV_TIMEOUT);
 
-    await this.context.route('**/*', (route) => {
+    await this.context.route('**/*', async (route) => {
       const req = route.request();
       const action = { kind: 'request', method: req.method(), url: req.url(), resource: req.resourceType(), postData: req.postData() || '' };
       // Page loads make many harmless requests; only refusals and state-changing ones are logged.
       const quiet = req.method() === 'GET' || req.method() === 'HEAD';
       const d = this.gate.check(action, { quiet });
-      if (d.allow) return route.continue();
-      return route.abort('blockedbyclient');
+      this.sent++;
+      if (!d.allow) return route.abort('blockedbyclient');
+      if (d.rule !== 'R3') return route.continue();
+      // The request that places the order is sent from here, once. A browser left to
+      // itself quietly sends a request again when the connection drops; this does not.
+      try {
+        const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: NAV_TIMEOUT });
+        this.commit = { status: response.status() };
+        return await route.fulfill({ response });
+      } catch (err) {
+        this.commit = { error: String(err.message).split('\n')[0].slice(0, 200) };
+        return route.abort('connectionreset').catch(() => {});
+      }
     });
     await this.context.routeWebSocket(/.*/, (ws) => {
       this.audit.append('gate.deny', { action: { kind: 'websocket', url: ws.url() }, rule: 'R1', reason: 'websockets are not allowed' });
@@ -209,11 +222,14 @@ export class SupplierSession {
         must(this.gate.check({ kind: 'type', ref: args.ref, element: el, text, submit: !!args.submit }));
         await this.locator(args.ref).fill(text);
         if (args.submit) {
+          const sent = this.sent;
           await this.locator(args.ref).press('Enter');
           await this.settle();
+          // Many pages ignore Enter in a field; say so rather than let it pass for a save.
+          if (this.sent === sent) return `typed "${text}" and pressed Enter, but the page sent nothing: Enter does not submit this field. Look for a button that does (Update, Save, Add, Search).`;
           return `typed "${text}" and pressed Enter, now at ${this.page.url()}`;
         }
-        return `typed "${text}"`;
+        return `typed "${text}" (not submitted yet)`;
       }
       case 'select': {
         const el = await this.live(args.ref);

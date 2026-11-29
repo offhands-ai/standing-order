@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched } from '../kill.js';
-import { Gate, isCommitControl, isCommitRequest } from '../guard/policy.js';
+import { Gate, isCommitControl } from '../guard/policy.js';
 import { readApproval, redeemApproval, markOutcome, decideApproval } from '../guard/approval.js';
 import { launchBrowser, SupplierSession } from '../browser/session.js';
 import { loadJob, publicSupplier } from '../job.js';
@@ -68,10 +68,6 @@ export async function placeOrder({ runDir, runsDir = path.dirname(runDir), headl
     );
     if (!target) return finish({ status: 'refused', detail: 'the order button that was recorded is not on the page; nothing was sent' });
 
-    let response = null;
-    session.page.on('response', (r) => {
-      if (isCommitRequest(r.request().method(), r.url(), supplier)) response = r.status();
-    });
     ctx.approval = redeemed.token;
     let clickError = null;
     try {
@@ -82,34 +78,41 @@ export async function placeOrder({ runDir, runsDir = path.dirname(runDir), headl
     } finally {
       ctx.approval = null;
     }
-    audit.append('place.sent', { approval: rec.hash, response_status: response, error: clickError || undefined });
+    const sent = session.commit;
+    audit.append('place.sent', { approval: rec.hash, sent: !!sent, response_status: sent?.status, error: sent?.error || clickError || undefined });
+    if (!sent) return finish({ status: 'not_placed', detail: `the order request never left the browser (${clickError || 'the button did nothing'}); the approval is spent, so run the job again for a fresh request` });
 
-    if (response !== null && response < 400 && !clickError) {
+    const answered = sent.status !== undefined && sent.status < 400;
+    const why = sent.status !== undefined ? `the shop answered ${sent.status}` : `no answer came back (${sent.error})`;
+    let heading = '';
+    if (answered) {
       const after = await session.snapshot();
       await session.screenshot(path.join(runDir, 'confirmation.png')).catch(() => {});
-      const heading = after.lines.find((l) => l.startsWith('#')) || after.title;
-      return finish({ status: 'placed', detail: `${supplier.name} answered ${response}: ${heading.replace(/^#+ /, '')}`, url: after.url });
+      heading = (after.lines.find((l) => l.startsWith('#')) || after.title).replace(/^#+ /, '');
+    }
+    if (before === null) {
+      if (answered) return finish({ status: 'placed', detail: `${supplier.name}: ${why}, "${heading}". No order list is configured for this supplier, so this was not checked against one.` });
+      return finish({ status: 'unknown', detail: `${why}. Not sent again. This supplier has no order list configured, so check by hand.` });
     }
 
-    // Unknown outcome. Do not send again; go and look.
-    const why = response !== null ? `the shop answered ${response}` : `no answer came back (${clickError || 'connection lost'})`;
-    if (before === null) return finish({ status: 'unknown', detail: `${why}. Not retried. This supplier has no order list configured, so check by hand.` });
+    // Whatever came back, the order list is the truth. The request is not sent again.
     for (let i = 0; i < 3; i++) {
-      await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+      if (i) await new Promise((r) => setTimeout(r, 1000 * i));
       try {
         await session.act('goto', { url: supplier.origin + supplier.orders_path });
         const now = count((await session.snapshot()).stable, total);
         audit.append('place.poll', { attempt: i + 1, orders_with_total_before: before, now });
         if (now > before) {
-          await session.screenshot(path.join(runDir, 'confirmation.png')).catch(() => {});
-          return finish({ status: 'placed', detail: `${why}, but the order list now shows a new order for ${total}. Not retried.` });
+          if (!answered) await session.screenshot(path.join(runDir, 'confirmation.png')).catch(() => {});
+          return finish({ status: 'placed', detail: answered ? `${supplier.name}: ${why}, "${heading}"; the order list shows the new order for ${total}.` : `${why}, but the order list shows a new order for ${total}. Not sent again.` });
         }
       } catch (err) {
         if (err instanceof KilledError) throw err;
         audit.append('place.poll', { attempt: i + 1, error: err.message });
       }
     }
-    return finish({ status: 'not_placed', detail: `${why} and the order list shows no new order for ${total}. Not retried; the approval is spent, so run the job again for a fresh request.` });
+    if (answered) return finish({ status: 'unknown', detail: `${why} ("${heading}") but the order list shows no new order for ${total}. Not sent again; check by hand.` });
+    return finish({ status: 'not_placed', detail: `${why} and the order list shows no new order for ${total}. Not sent again; the approval is spent, so run the job again for a fresh request.` });
   } catch (err) {
     if (err instanceof KilledError || kill.tripped) return finish({ status: 'killed', detail: `stopped by ${kill.tripped?.by}; check the order list by hand if the order request had been sent` });
     return finish({ status: 'error', detail: String(err.message).slice(0, 300) });
