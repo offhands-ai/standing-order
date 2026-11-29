@@ -11,7 +11,7 @@
     "sandbox": "node sandbox/server.js",
     "start": "node src/cli.js run",
     "watch": "node src/cli.js watch",
-    "test": "node --test --test-concurrency=1 tests/",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
     "traps": "node tests/trap-pack/run.js"
   },
   "dependencies": {
