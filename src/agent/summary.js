@@ -4,10 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readLog, verifyChain } from '../audit/log.js';
 import { readApproval } from '../guard/approval.js';
-import { currencyDigits } from '../merchant/money.js';
-import { gbp } from './compare.js';
+import { currencyDigits, formatMoney } from '../merchant/money.js';
 
-const jobBudget = (job) => job.currency ? `${job.currency} ${job.budget}` : gbp(job.budget * 100);
+const jobBudget = (job) => job.currency ? `${job.currency} ${job.budget}` : formatMoney(job.budget * 100, job.currency);
 
 /** One line per log entry, for `standing-order show` and the monitor. */
 export function describe(e) {
@@ -47,13 +46,15 @@ export function describe(e) {
     case 'supplier.page_unobservable':
       return `[${d.supplier}] ${d.status}: ${d.reason}`;
     case 'compare.result':
-      return `Comparison: ${d.suppliers.map((s) => `${s.supplier} ${s.eligible ? gbp(s.estimate) : `${s.status || 'no'} (${s.reasons.join('; ')})`}`).join(' | ')}`;
+      return `Comparison: ${d.suppliers.map((s) => `${s.supplier} ${s.eligible ? formatMoney(s.estimate, d.currency) : `${s.status || 'no'} (${s.reasons.join('; ')})`}`).join(' | ')}`;
+    case 'browser.cart_readback':
+      return `[${d.supplier}] cart readback ${d.readback.verified ? 'matched' : 'did not match'}: ${d.readback.lines.map((l) => `${l.quantity} × ${l.title}, ${formatMoney(l.unit_price, d.readback.currency)} each`).join(', ') || 'no readable lines'}`;
     case 'cart.verified':
-      return `[${d.supplier}] checkout page verified: total ${gbp(d.cart.total)}`;
+      return `[${d.supplier}] ${d.stage === 'final_review' ? 'final review' : 'cart report'} verified: total ${formatMoney(d.cart.total, d.cart.currency)}`;
     case 'cart.rejected':
       return `[${d.supplier}] cart report not accepted: ${d.reason}`;
     case 'approval.requested':
-      return `APPROVAL REQUESTED ${d.hash.slice(0, 12)}: ${d.supplier}, total ${gbp(d.total)}`;
+      return `APPROVAL REQUESTED ${d.hash.slice(0, 12)}: ${d.supplier}, total ${formatMoney(d.total, d.currency)}`;
     case 'approval.decided':
       return `Approval ${d.hash?.slice(0, 12)} ${d.status} by ${d.by}`;
     case 'kill.tripped':
@@ -94,6 +95,10 @@ export function writeSummary(runDir) {
   if (s.end) w(`Outcome: **${s.end.status}**${s.end.reason ? ` (${s.end.reason})` : ''}. ${s.steps} model calls, about $${s.end.cost?.usd}.`);
   if (s.end?.interface) w(`Interface \`${s.end.interface}\`, furthest evidenced stage \`${s.end.stage || 'none'}\`.`);
   if (s.end?.cart_verified) w(`Checkout handoff ${s.end.handoff_available ? 'available' : 'unavailable'}.`);
+  if (s.end?.readback?.lines) {
+    const cart = s.end.readback;
+    w(`Independent browser cart readback (${cart.verified ? 'matched' : 'mismatch or unreadable'}): ${cart.lines.map((line) => `${line.quantity} × ${line.title}, ${formatMoney(line.unit_price, cart.currency)} each (${cart.currency})`).join(', ') || 'no readable lines'}.`);
+  }
   const readback = s.log.findLast((event) => event.type === 'merchant.cart_readback')?.data;
   if (readback) {
     const line = readback.readback;
@@ -108,7 +113,7 @@ export function writeSummary(runDir) {
     w();
     w('| Supplier | Can fill the list | Estimate inc VAT, before delivery | Notes |');
     w('| --- | --- | --- | --- |');
-    for (const c of s.cmp.suppliers) w(`| ${c.supplier} | ${c.eligible ? 'yes' : c.status || 'no'} | ${c.eligible ? gbp(c.estimate) : ''} | ${c.reasons.join('; ')} |`);
+    for (const c of s.cmp.suppliers) w(`| ${c.supplier} | ${c.eligible ? 'yes' : c.status || 'no'} | ${c.eligible ? formatMoney(c.estimate, s.cmp.currency) : ''} | ${c.reasons.join('; ')} |`);
     w();
   }
   const a = s.approval;
@@ -117,9 +122,9 @@ export function writeSummary(runDir) {
     w();
     w('| Qty | Product | Pack | Unit | Line |');
     w('| --- | --- | --- | --- | --- |');
-    for (const l of a.cart.lines) w(`| ${l.quantity} | ${l.title} | ${l.pack} | ${gbp(l.unit_price)} | ${gbp(l.line_total)} |`);
+    for (const l of a.cart.lines) w(`| ${l.quantity} | ${l.title} | ${l.pack} | ${formatMoney(l.unit_price, a.cart.currency)} | ${formatMoney(l.line_total, a.cart.currency)} |`);
     w();
-    w(`Subtotal ${gbp(a.cart.subtotal)}, delivery ${gbp(a.cart.delivery)}, VAT added ${gbp(a.cart.vat)}, **total ${gbp(a.cart.total)}**.`);
+    w(`Subtotal ${formatMoney(a.cart.subtotal, a.cart.currency)}, delivery ${formatMoney(a.cart.delivery, a.cart.currency)}, VAT added ${formatMoney(a.cart.vat, a.cart.currency)}, **total ${formatMoney(a.cart.total, a.cart.currency)}**.`);
     w();
     for (const n of a.notes || []) w(`- ${n}`);
     w();

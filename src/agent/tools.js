@@ -12,7 +12,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'click',
-    description: 'Click a link or button. Disabled controls and controls that place an order are refused.',
+    description: 'Click a link, button, custom drop-down, or listed option. Disabled controls and controls that place an order are refused.',
     parameters: { type: 'object', properties: { ref }, required: ['ref'] },
   },
   {
@@ -22,7 +22,7 @@ export const BROWSER_TOOLS = [
   },
   {
     name: 'select',
-    description: 'Choose an option in a drop-down by its visible label.',
+    description: 'Choose an enabled option in a native select by its displayed label. Click a custom drop-down and its options instead.',
     parameters: { type: 'object', properties: { ref, option: { type: 'string' } }, required: ['ref', 'option'] },
   },
 ];

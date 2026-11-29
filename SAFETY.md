@@ -32,6 +32,7 @@ requests are usually omitted. WebSockets are blocked and logged separately.
 | R1 | Intercepted HTTP requests outside the current supplier origin | Applies to requests seen by the Playwright route |
 | R2 | Matches for configured model keys in routed URLs and bodies, and for the supplier password in URLs | Checks literal values, including supported URL decoding |
 | R3 | A recognized order request without a redeemable, unused approval | Require approval at the intercepted order request |
+| R4 | Ad-hoc runs block write requests at storefronts outside the built-in sandbox. |
 | M1 | Guest order, payment and completion tools | The guest hold has no placement path |
 | M2 | Unknown guest shopping operations | Tool discovery does not grant authority |
 | M3 | Arguments outside the guest cart plan | Reject model-supplied buyer fields and unverified variants |
@@ -56,6 +57,8 @@ line, check out) starts with a fresh context. The browser session persists acros
 prices must appear in normalized page text. The checkout check uses page text to ground
 reported titles and prices, compares the report with the plan, and checks its arithmetic
 and budget (`checkCart` in `src/agent/workflow.js`).
+Final review requires a gate-recognized order button on a surface the browser did not identify as a cart.
+Approval also requires that button to be enabled. Placement rechecks the surface and the recorded button before clicking.
 
 **Arithmetic is not the model's job.** Pack sizes, VAT, totals and the choice of supplier are
 used in the comparison in `src/agent/compare.js`. Some offer inputs, including availability,
@@ -75,6 +78,21 @@ list and reports placed, not placed, or unknown.
 Budgets: each goal has a step limit (10 to 18 model calls), repeating an action three times on an unchanged snapshot triggers a warning. A subsequent
 trip of that repetition check ends the goal. The job's money limits (`budget`,
 `max_unit_price`) are checked in code.
+
+## Browser cart and account handling
+
+Each click, including a custom option, goes through the click guard. Native select choices
+must be enabled options on the supplier origin. Credentials go through the credential tool,
+which checks the origin, form destination, field type and disabled state. A configured
+password is masked in textual observations when it appears as a listed option, which
+remains selectable through the page controls. The monitor omits browser screenshots during
+the sign-in goal.
+
+Cart readback checks observed lines against the selected title, pack, quantity, unit price
+and job currency. The audit distinguishes that observation from a separately checked
+final-review report. A cart match, an account prompt or an order-control refusal carries
+no approval token. The order-control guard still applies to disabled controls, order
+buttons and intercepted requests. See the [status table](README.md#browser-and-merchant-interfaces).
 
 ## Guest shopping through Shop
 

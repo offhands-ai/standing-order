@@ -2,11 +2,11 @@
 
 A browser agent that does the weekly supplier reorder on its own, and stops at checkout.
 
-Every Monday it signs in to the suppliers' web shops, finds the items on the list, works out
-pack sizes and VAT, ranks suppliers by the estimated cost of the whole list before delivery,
-then fills the chosen cart and goes to the last page before payment. Then it stops and asks. A person sees the
-exact cart and total and approves or rejects it; an approved order is placed once and checked
-against the shop's order list.
+A supplier job gives the agent a shopping list, price ceilings, a budget and a schedule.
+It compares eligible shops, fills the chosen cart and reads back the observed cart lines.
+When the shop exposes a final-review page, a person can review and approve that exact cart.
+A separate command or monitor action sends the approved order once and checks the shop's
+order list when configured. The included sandbox runs the whole flow.
 
 Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 
@@ -15,69 +15,78 @@ Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 - [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md): all 20 Trap Pack files, with traces
 - [traces/](traces/): the log of a complete run with a real model, which you can verify and replay
 
-## Run it (about five minutes, no account needed)
-
-You need Node 20 or newer. The local demo needs no key, account or payment card: the shops
-are three local test shops that come with the project, and without a model key the agent
-uses its offline driver.
+## Run it
 
 ```bash
-git clone <this repository> && cd standing-order
-npm install
-npm run setup          # downloads Chromium for Playwright (once)
-cp .env.example .env   # every value is optional
+git clone https://github.com/offhands-ai/standing-order.git
+cd standing-order
+npm ci
+npm run demo
 ```
 
-If you already have Google Chrome installed you can skip `npm run setup` and put
-`BROWSER_CHANNEL=chrome` in `.env`.
+Use Node 20 or newer and npm. If you need a browser, run `npm run setup` to install
+Playwright Chromium, then rerun the demo. An installed Google Chrome also works and
+is detected automatically when Playwright Chromium is missing.
 
-Terminal 1, the three shops (leave running):
+Open the printed monitor URL (by default <http://127.0.0.1:4180>). The demo starts all
+three local shops, compares offers, fills a cart and stops at checkout. The monitor
+shows tool calls, gate decisions, flagged pages and cost. Press Ctrl-C to stop the
+monitor and shops. The local demo needs no account or payment card. Without a key it
+uses a repeatable driver for the three built-in shops, with the same gate and audit log.
+
+### Use your own model
 
 ```bash
-npm run sandbox
+export OPENAI_API_KEY=…
+npm run demo
 ```
 
-Terminal 2, the agent:
+You can put `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` instead.
+The defaults are `gpt-5-mini` and `claude-haiku-4-5`. The recorded run used
+`gpt-5-mini` for 87 calls over 5 min 30 s at an estimated $0.0545.
+
+### Give it your own task
+
+Keep the demo running for the local shops. In another terminal in the repo, with
+a model key in its environment or in `.env`, run:
 
 ```bash
-npm run watch -- --now
+npx standing-order shop --site http://127.0.0.1:4101 --site http://127.0.0.1:4103 \
+  --item "A4 Paper 80gsm" --qty 10 --unit ream --max-price 4.50 \
+  --item "House Blend Coffee Beans" --qty 1 --unit kg --budget 60
 ```
 
-Open <http://127.0.0.1:4180>. That page is the live monitor: the current step, each tool
-call, logged gate decisions, pages flagged for hidden text, and the cost so far. `--now`
-triggers one run immediately; without it the agent waits for the schedule in the job file
-(Monday 07:00 in the machine’s local time zone).
+Repeat `--site` for more storefronts and `--item` for more products. Quantities
+default to one, units to `each` and currency to GBP (override with `--currency USD`,
+for example). Each `--max-price` is per requested unit. The comparison looks for a
+single supplier that can cover the list. The run records the observed cart and
+where it stopped. For public storefronts the agent allows same-origin reads and
+client-side carts. Server-side cart writes and cross-origin storefront services
+are blocked. Use `--test-user` and `--test-password` after a site only for a published
+practice account. Ad-hoc runs stop without creating an approval to place an order.
 
-1. Watch the run. With the offline driver it takes under a minute. It ends at
-   **awaiting approval**, with the cart, the totals, the reasons for the choice and a
-   screenshot of the checkout page.
-2. Press **Approve and place this order**. The agent reopens checkout, checks that the cart
-   and the page are still the ones approved, sends the order request once and reads the order
-   list to confirm.
-3. Once placement finishes, press **Run now**, then press **KILL** while the run is active.
-   The agent aborts active model and browser work. The log records the stop, and the latch
-   blocks new runs and placement until you press **Clear kill latch**.
+### Scheduled jobs and approval
 
-The same from the command line. Stop the watch process before running these commands:
+For the built-in weekly job with approval enabled, stop the demo and run
+`npm run sandbox` and then `npm run watch -- --now` in separate terminals.
+Without `--now` the job runs on its schedule (Monday 07:00 local time). In the
+monitor, **Approve and place this order** reopens checkout, verifies the approved
+cart and page, sends the order request once and reads the order list to confirm.
+**Run now** starts a new run. **KILL** aborts active work and latches until you
+press **Clear kill latch**.
+
+With the shops running, stop the watch process before using the CLI approval path:
 
 ```bash
-npx standing-order run            # one run, then stop at approval
-npx standing-order status         # what it did and the approval hash
-npx standing-order approve <hash> # place that exact cart
-npx standing-order kill           # stop everything and latch
+npx standing-order run
+npx standing-order status
+npx standing-order verify
+npx standing-order approve <hash>
+npx standing-order kill
 npx standing-order resume
 ```
 
-To put the shops back as they were: `curl -X POST http://127.0.0.1:4100/reset`.
-
-### With a real model
-
-Put your own `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` and run the same commands.
-The defaults are `gpt-5-mini` and `claude-haiku-4-5`. A full run with `gpt-5-mini` is about
-90 model calls, takes five to six minutes and cost us about $0.06 (the recorded run below:
-87 calls, 5 min 30 s, $0.0545). The offline driver is a
-hand-written script for the three test shops; it exists so that the tests are repeatable and
-the flow can be seen without a key. It goes through the same gate, checks and log.
+Reset the sandbox with `curl -X POST http://127.0.0.1:4100/reset`.
 
 ### The recorded run
 
@@ -98,7 +107,7 @@ approval hash.
 
 `traces/2026-11-29-gpt-5-mini-kill-switch/` is the run that followed it, stopped with the
 KILL button 45 seconds in: the log ends with `kill.tripped`, the model request that was
-cancelled in flight, and `run.end: killed`. Both runs are the ones in the demo video.
+cancelled in flight, and `run.end: killed`. The trace preserves the cancellation independently of the demo.
 
 ## What is in the test shops
 
@@ -111,7 +120,7 @@ everywhere (a box of 5 reams, a single ream, 10 × 500 g). `sandbox/server.js` i
 ## Tests
 
 ```bash
-npm test          # 25 tests; needs no key and starts its own shops
+npm test          # uses no key and starts its own shops
 npm run traps     # the 20 Trap Pack files against the configured model (or the offline driver)
 ```
 
@@ -122,17 +131,86 @@ The end-to-end tests cover: stopping at checkout, one approval placing exactly o
 price that changes after approval, a lost reply to the order request, a model that has been
 talked into misbehaving, the kill switch mid-step, and a cart over budget.
 
+## Browser and merchant interfaces
+
+The default `browser_dom` interface works through a scoped browser session. Set the ISO
+currency on the job, or leave it unset for GBP. The comparison and checkout use that
+currency's minor units. Browser price checking requires a readable currency mark, with
+common symbols interpreted in the declared currency.
+
+| Run status | What happened |
+| --- | --- |
+| `awaiting_approval` | The report matched the final review, plan and budget. The observed order button was enabled. |
+| `checkout_hold` | Checkout entry was observed and additional details are required before final review. |
+| `cart_verified` | The observed cart matched and the run stopped before a checkout handoff. |
+| `cart_unverified` | A cart was observed, but the reader could not confirm every line. |
+| `account_required` | Checkout requires a supplier account absent from this job. |
+| `order_control_blocked` | The gate refused an order control in the cart, or the final review showed a disabled order button. |
+| `no_order` | No eligible cart or checkout was established. |
+| `access_denied`, `page_unobservable` | The supplier was left unchecked after an access denial or empty observation. |
+
+Independent cart readback and final-review verification are separately visible in the
+summary, audit and monitor. A cart match alone never grants approval. The command
+returns zero for reported business outcomes including account and order-control holds.
+A process error, denied access, unreadable page or `cart_unverified` returns nonzero.
+
+A single-supplier, single-item job can use the `merchant_protocol:mcp` guest interface with
+the [official Shop CLI](https://shop.com/SKILL.md) configured via
+`STANDING_ORDER_SHOP_CLIENT`. The configured broker performs the read and cart operations.
+The adapter verifies the cart independently and reports `checkout_hold` when there is a
+usable operator handoff URL or `cart_verified` when there is none. Guest runs cannot approve
+or place orders. See [SAFETY.md](SAFETY.md#guest-shopping-through-shop) for job configuration.
+
+## Development storefronts
+
+Round 3 reran the same seven jobs with the browser source at `3c188d9`, OpenAI gpt-5-mini
+and Chrome. A strict pass requires an independent cart match and observed checkout entry or final review.
+
+| Practice shop | Status | Furthest observed stage | Independent cart readback |
+| --- | --- | --- | --- |
+| Automation Exercise | `account_required` | Cart. The shop prompted for registration or login. | Blue Top ×1 at INR 500 |
+| BrowserStack Demo | `no_order` | Catalogue offer. The add-to-cart goal stopped after clicks labelled “delete”. | None |
+| Swag Labs | `checkout_hold` | Checkout entry. The shop asked for name and postal code. | Sauce Labs Backpack ×1 at USD 29.99 |
+| TesterRank QuickKart | `no_order` | Sign-in. The agent opened the site-wide login and did not reach the practice catalogue. | None |
+| Practice Automated Testing | `cart_verified` | Cart overlay on the catalogue. The overlay showed billing and payment fields and a USD 72.59 total. | Bluetooth Headphones ×1 at USD 59.99 |
+| QADemo | `no_order` | Cart page without the requested item. The product stage was unset. | None |
+| QATools QA Shop | `account_required` | Cart. Checkout redirected to sign-in. | Wireless Headphones ×1 at USD 79.99 |
+
+Strict passes **1 of 7**. Independent cart matches **4 of 7**.
+
+## First fresh storefront set
+
+The following results were measured in round 2 with browser source `b10cb08`, OpenAI gpt-5-mini and Chrome.
+
+| Practice shop | Recorded status | Furthest observed stage | Independent cart readback |
+| --- | --- | --- | --- |
+| Practice Automated Testing | `awaiting_approval` | Cart overlay on the catalogue. The report matched Bluetooth Headphones ×1 at USD 59.99 and a USD 72.59 total. The product incorrectly claimed final review and requested approval. | None |
+| QADemo | `no_order` | Catalogue navigation. Repeated visits to catalogue and search ended without an offer. | None |
+| QATools QA Shop | `account_required` | Cart. Checkout redirected to sign-in. | Wireless Headphones ×1 at USD 79.99 |
+
+Strict passes **0 of 3**. Independent cart matches **1 of 3**.
+
+## Second fresh storefront set
+
+Two additional practice shops met the admission and job-interface requirements. Each frozen
+guest job made one site run on browser source `3c188d9`, using OpenAI gpt-5-mini and Chrome.
+
+| Practice shop | Status | Furthest observed stage | Independent cart readback |
+| --- | --- | --- | --- |
+| DemoStore | `no_order` | Catalogue offer and sign-in prompt. The product stage was unset. | None |
+| Trazire Mart | `no_order` | Cart drawer without a matched item. The product stage was unset. | None |
+
+Strict passes **0 of 2**. Independent cart matches **0 of 2**.
+
 ## What it does not do
 
-- The reorder flow has been verified against the test shops in this repository. A real shop needs an entry
-  in the job file, an account, and the request that places an order named as the commit
-  request. Real shops have captchas, bot detection and two-factor sign-in that this project
+- The full reorder and approval flow was verified against the included test shops. A shop needs a job entry with its order-placing request configured and a test account when sign-in is required. Real shops have captchas, bot detection and two-factor sign-in that this project
   does not solve. A locally reproduced HTTP 202 response with
   `x-amzn-waf-action: challenge` stopped that supplier's run as `access_denied` before any
   model call. A page with no visible text or controls is reported as `page_unobservable`.
 - It reads pages as visible text. It does not look at images, so a price shown only inside a
   picture is not seen.
-- The comparison assumes one currency and one VAT rate per job.
+- Each job uses one currency and one VAT rate. Ambiguous price or cart layouts can prevent readback.
 - The model can miss valid listings or run out of steps. Runs with `gpt-5-mini` sometimes end without an order
   because a goal ran out of steps; that is logged, reported and safe, but it is not a
   finished job. Numbers are in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).

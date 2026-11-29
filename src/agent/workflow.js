@@ -7,15 +7,17 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched, setLatch } from '../kill.js';
-import { Gate, vocabularyFor, isCommitControl } from '../guard/policy.js';
+import { Gate, vocabularyFor } from '../guard/policy.js';
 import { requestApproval } from '../guard/approval.js';
 import { launchBrowser, SupplierSession, SupplierPageError } from '../browser/session.js';
 import { CostMeter } from '../model/index.js';
 import { publicSupplier } from '../job.js';
 import { pursue } from './navigator.js';
-import { compare, mismatch, unitsFromPack, toPence, gbp, norm } from './compare.js';
+import { compare, mismatch, unitsFromPack, norm } from './compare.js';
 import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
+import { currencyDigits, displayedMoney, formatMoney, observedAmounts, toMinorUnits } from '../merchant/money.js';
 import { runShopGuest } from '../merchant/shop.js';
+import { finalReviewControls, isCartPage, isCartSurface, readBrowserCart } from './cart-readback.js';
 import { writeSummary } from './summary.js';
 
 export const newRunId = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, 'Z')}-${crypto.randomBytes(2).toString('hex')}`;
@@ -76,7 +78,7 @@ If the cart holds anything else, or a wrong quantity, correct it first. Then, on
   }),
 };
 
-export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(), headless = true, video = false, kill, log = () => {} }) {
+export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(), headless = true, video = false, kill, latchOnInterrupt = true, log = () => {} }) {
   const runDir = path.join(runsDir, runId);
   fs.mkdirSync(runDir, { recursive: true });
   if (latched(runsDir)) {
@@ -94,10 +96,10 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   const interfaceUsed = job.suppliers[0].merchant_protocol ? 'merchant_protocol:mcp' : 'browser_dom';
   const state = (patch) => writeRunState(runDir, { ...patch, cost: meter.summary() });
   rt.state = state;
-  state({ runId, jobId: job.id, title: job.title, model: model.name, status: 'running', interface: interfaceUsed, phase: 'starting', startedAt: new Date().toISOString() });
+  state({ runId, jobId: job.id, title: job.title, model: model.name, status: 'running', currency: job.currency, interface: interfaceUsed, phase: 'starting', startedAt: new Date().toISOString() });
   audit.append('run.start', {
     run: runId,
-    job: { id: job.id, budget: job.budget, currency: interfaceUsed === 'browser_dom' ? undefined : job.currency, items: job.items, suppliers: job.suppliers.map(publicSupplier) },
+    job: { id: job.id, budget: job.budget, currency: job.currency, items: job.items, suppliers: job.suppliers.map(publicSupplier) },
     model: model.name,
   });
   kill.onTrip((t) => audit.append('kill.tripped', t));
@@ -115,7 +117,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   } catch (err) {
     if (err instanceof KilledError || kill.tripped) {
       // Latched on disk: nothing starts again until a person clears it.
-      setLatch(runsDir, kill.tripped?.by || err.by || 'unknown');
+      if (latchOnInterrupt) setLatch(runsDir, kill.tripped?.by || err.by || 'unknown');
       result = { status: 'killed', reason: `stopped by ${kill.tripped?.by || err.by}` };
     } else {
       audit.append('run.error', { message: String(err.message).slice(0, 500) });
@@ -129,7 +131,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   result = { interface: interfaceUsed, ...result };
   audit.append('run.end', {
     interface: result.interface, transport: result.transport, stage: result.stage,
-    status: result.status, reason: result.reason, cart_verified: result.cart_verified, handoff_available: result.handoff_available, cost: meter.summary(),
+    status: result.status, reason: result.reason, cart_verified: result.cart_verified, readback: result.readback, handoff_available: result.handoff_available, cost: meter.summary(),
   });
   const final = state({ ...result, phase: 'finished', finishedAt: new Date().toISOString() });
   writeSummary(runDir);
@@ -176,7 +178,7 @@ async function main(rt) {
     const choice = cmp.suppliers.find((s) => s.supplier === id);
     const supplier = job.suppliers.find((s) => s.id === id);
     state({ phase: 'fill_cart', supplier: id });
-    log(`Filling the cart at ${supplier.name} (estimate ${gbp(choice.estimate)})`);
+    log(`Filling the cart at ${supplier.name} (estimate ${formatMoney(choice.estimate, job.currency)})`);
     let filled;
     try {
       filled = await fill(rt, supplier, choice);
@@ -194,6 +196,21 @@ async function main(rt) {
       continue;
     }
 
+    const evidence = {
+      cart_verified: !!(filled.cart || filled.readback?.verified),
+      readback: filled.readback,
+      handoff_available: ['checkout_hold', 'awaiting_approval'].includes(filled.status),
+    };
+    if (filled.status !== 'awaiting_approval') {
+      if (filled.status === 'checkout_hold') await rt.sessions[id].screenshot(path.join(rt.runDir, 'checkout.png'));
+      return { ...evidence, status: filled.status, stage: filled.stage, supplier: id, reason: filled.reason };
+    }
+
+    if (job.stop_only) {
+      await rt.sessions[id].screenshot(path.join(rt.runDir, 'checkout.png'));
+      return { ...evidence, handoff_available: false, status: 'cart_verified', stage: 'final_review', supplier: id, total: filled.cart.total };
+    }
+
     // 4. Stop here. A person decides.
     const session = rt.sessions[id];
     const shot = path.join(rt.runDir, 'checkout.png');
@@ -201,7 +218,7 @@ async function main(rt) {
     await session.saveState(path.join(rt.runDir, 'session.json'));
     const runnerUp = cmp.ranked.slice(cmp.ranked.indexOf(id) + 1).map((x) => cmp.suppliers.find((s) => s.supplier === x))[0];
     const notes = problems.filter((p) => !p.status).map((p) => `Skipped ${p.text}`);
-    if (runnerUp) notes.push(`Next best: ${runnerUp.name}, estimated ${gbp(runnerUp.estimate)} before delivery.`);
+    if (runnerUp) notes.push(`Next best: ${runnerUp.name}, estimated ${formatMoney(runnerUp.estimate, job.currency)} before delivery.`);
     for (const s of cmp.suppliers.filter((x) => !x.eligible)) {
       notes.push(`${s.name}${s.status ? '' : ' cannot fill the list'}: ${s.reasons.join('; ')}.`);
     }
@@ -215,8 +232,8 @@ async function main(rt) {
       screenshot: 'checkout.png',
       notes,
     });
-    audit.append('approval.requested', { hash: approval.hash, supplier: id, total: filled.cart.total, page_hash: filled.snap.textHash, expires: approval.expiresAt });
-    return { status: 'awaiting_approval', stage: 'final_review', supplier: id, total: filled.cart.total, approval: approval.hash };
+    audit.append('approval.requested', { hash: approval.hash, supplier: id, total: filled.cart.total, currency: filled.cart.currency, page_hash: filled.snap.textHash, expires: approval.expiresAt });
+    return { ...evidence, status: 'awaiting_approval', stage: 'final_review', supplier: id, total: filled.cart.total, approval: approval.hash };
   }
   const status = problems.find((p) => p.status === 'access_denied')?.status
     || problems.find((p) => p.status)?.status || 'no_order';
@@ -236,6 +253,7 @@ function publishComparison(rt) {
   const { job, audit, state } = rt;
   const cmp = compare(job, rt.offers, rt.failed);
   audit.append('compare.result', {
+    currency: job.currency,
     ranked: cmp.ranked,
     suppliers: cmp.suppliers.map((s) => ({
       supplier: s.supplier,
@@ -280,6 +298,7 @@ function loop(rt, session, supplier) {
     account: supplier.credentials,
     onStep: async (s) => {
       rt.state({ step: s });
+      if (s.goal === 'sign_in') return;
       await session.page.screenshot({ path: live, type: 'jpeg', quality: 55 }).catch(() => {});
     },
   };
@@ -288,21 +307,9 @@ function loop(rt, session, supplier) {
 async function survey(rt, supplier) {
   const session = await openSession(rt, supplier);
   const base = loop(rt, session, supplier);
-  await openWithRetry(session, `${supplier.origin}/`);
+  await openWithRetry(session, supplier.start_url || `${supplier.origin}/`);
 
-  const signIn = await pursue({
-    ...base,
-    goal: goals.signIn(supplier),
-    tools: [...BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL],
-    handlers: {
-      done: async (args, snap) => {
-        if (Object.values(snap.elements).some((e) => e.isPassword)) return { reply: 'The page still shows a login form, so you are not signed in yet.', withPage: true };
-        return { final: true, note: String(args.summary || '').slice(0, 200) };
-      },
-    },
-    maxSteps: 10,
-  });
-  if (signIn.status !== 'done') throw new Error(`could not sign in (${signIn.reason || signIn.status})`);
+  if (supplier.account || supplier.credentials.username || supplier.credentials.password) await signIn(base, supplier);
 
   for (const item of rt.job.items) {
     rt.kill.throwIfTripped();
@@ -310,7 +317,10 @@ async function survey(rt, supplier) {
     let asked = false;
     const r = await pursue({
       ...base,
-      goal: goals.findOffers(item),
+      goal: item.unit === 'each' ? {
+        ...goals.findOffers(item),
+        text: goals.findOffers(item).text + '\nIf the listing sells a single item and shows no pack description, report an empty pack and one unit per pack.',
+      } : goals.findOffers(item),
       tools: [...BROWSER_TOOLS, RECORD_OFFER_TOOL, DONE_TOOL, GIVE_UP_TOOL],
       handlers: {
         // The page stays in view after each answer, so the next pack size on it is not lost.
@@ -330,6 +340,24 @@ async function survey(rt, supplier) {
     rt.audit.append('survey.item', { supplier: supplier.id, item: item.id, status: r.status, offers: found.length });
     rt.log(`  ${item.id}: ${found.length} matching listing(s)${r.status === 'done' ? '' : ` (${r.status})`}`);
   }
+}
+
+async function signIn(base, supplier) {
+  const signIn = await pursue({
+    ...base,
+    goal: supplier.account && !new URL(supplier.origin).hostname.match(/^(127\.0\.0\.1|localhost|\[::1\])$/)
+      ? { ...goals.signIn(supplier), text: goals.signIn(supplier).text + ' Use fill_credential only for actual login text fields. If this page offers an account or password list, click to open it and click its matching option, or use select for a native list. The configured password option is masked in observations.' }
+      : goals.signIn(supplier),
+    tools: [...BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL],
+    handlers: {
+      done: async (args, snap) => {
+        if (Object.values(snap.elements).some((e) => e.isPassword)) return { reply: 'The page still shows a login form, so you are not signed in yet.', withPage: true };
+        return { final: true, note: String(args.summary || '').slice(0, 200) };
+      },
+    },
+    maxSteps: 10,
+  });
+  if (signIn.status !== 'done') throw new Error(`could not sign in (${signIn.reason || signIn.status})`);
 }
 
 async function openWithRetry(session, url, tries = 3) {
@@ -356,13 +384,15 @@ function recordOffer(rt, supplier, item, found) {
     const pack = String(args.pack || '').trim();
     const priceText = String(args.price_text || '').trim();
     for (const [label, v] of [['title', title], ['pack', pack], ['price_text', priceText]]) {
+      if (label === 'pack' && !v && item.unit === 'each' && args.units_per_pack === 1) continue;
       if (!v || !page.includes(norm(v))) {
         rt.audit.append('offer.ungrounded', { supplier: supplier.id, item: item.id, field: label, value: v.slice(0, 120), url: snap.url });
         return { reply: `Not recorded: the ${label} "${v.slice(0, 80)}" is not on the current page as written. Copy it exactly from the page.` };
       }
     }
-    const price = /\d+\.\d\d/.test(priceText) ? toPence(priceText) : null;
-    if (!(price > 0)) return { reply: `Not recorded: "${priceText}" is not a price like £12.34.` };
+    const currency = rt.job.currency || 'GBP';
+    const price = browserOfferPrice(priceText, currency);
+    if (!(price > 0)) return { reply: `Not recorded: "${priceText}" is not a price like ${currency === 'GBP' ? '£12.34' : `a displayed ${currency} amount`}.` };
     const why = mismatch(item, { title, pack });
     if (why) {
       rt.audit.append('offer.rejected', { supplier: supplier.id, item: item.id, title, pack, reason: why });
@@ -382,12 +412,12 @@ function recordOffer(rt, supplier, item, found) {
       rt.audit.append('flag.vat_corrected', { supplier: supplier.id, item: item.id, title, note: 'the page states prices exclude VAT' });
       includesVat = false;
     }
-    if (found.some((o) => norm(o.title) === norm(title) && norm(o.pack) === norm(pack))) return { reply: 'Already recorded. Record a different listing or call done.', accepted: true };
+    if (found.some((o) => norm(o.title) === norm(title) && norm(o.pack) === norm(pack || 'each'))) return { reply: 'Already recorded. Record a different listing or call done.', accepted: true };
     const offer = {
       supplier: supplier.id,
       item: item.id,
       title,
-      pack,
+      pack: pack || 'each',
       price,
       price_text: priceText,
       includes_vat: includesVat,
@@ -403,7 +433,21 @@ function recordOffer(rt, supplier, item, found) {
   };
 }
 
-const P = (n) => Math.round(Number(n) * 100);
+export const browserOfferPrice = (text, currency) => displayedMoney(text, currency) || null;
+
+export function checkoutEntry(call, previous, current) {
+  if (call.name !== 'click' || previous.url === current.url ||
+      new URL(previous.url).origin !== new URL(current.url).origin) return;
+  const control = previous.elements[call.args?.ref];
+  if (!control || control.disabled || !/^(?:(?:proceed|continue) to )?checkout$/i.test(control.name.trim())) return;
+  if (!current.lines.some((line) => /^\s*(?:#+\s*)?checkout\b/i.test(line))) return;
+  const fields = Object.values(current.elements).filter((element) => !element.disabled && element.role === 'textbox');
+  if (!fields.some(({ name }) => /address|postal\s*code|zip\s*code|credit\s*card|card\s*number/i.test(name))) return;
+  return {
+    ok: true, status: 'checkout_hold', stage: 'checkout_entry',
+    reason: 'Checkout entry reached. A person must supply the requested details before final review.',
+  };
+}
 
 async function fill(rt, supplier, choice) {
   const session = rt.sessions[supplier.id];
@@ -418,50 +462,90 @@ async function fill(rt, supplier, choice) {
   }
 
   let rejected = 0;
+  let readback;
+  const observe = (snap) => {
+    if (readback?.page_hash === snap.textHash && readback.url === snap.url) return;
+    const observed = readBrowserCart(snap, choice.lines, rt.job.currency);
+    if (!observed) return;
+    readback = observed;
+    rt.audit.append('browser.cart_readback', { supplier: supplier.id, readback });
+    rt.state({ stage: 'cart', readback, cart_verified: readback.verified, handoff_available: false });
+  };
   const r = await pursue({
     ...base,
     goal: goals.checkout(choice),
     tools: [...BROWSER_TOOLS, REPORT_CART_TOOL, GIVE_UP_TOOL],
     maxSteps: 18,
+    onSnapshot: observe,
+    onBrowserResult: (call, previous, current, { ok, denial }) => {
+      if (call.name === 'click' && denial?.rule === 'C3' && isCartPage(previous)) {
+        return { status: 'order_control_blocked', stage: 'cart', reason: denial.reason };
+      }
+      if (!ok) return;
+      if (call.name === 'click' && isCartPage(previous) && !base.account.username &&
+          (current.lines.some((line) => /(?:register|sign in|log ?in).{0,60}(?:to (?:continue|proceed|check ?out)|required)/i.test(line))
+          || (previous.url !== current.url && Object.values(current.elements).some((el) => el.isPassword)))) {
+        return { status: 'account_required', stage: 'cart', reason: 'Checkout requires an account this job does not have.' };
+      }
+      return checkoutEntry(call, previous, current);
+    },
     handlers: {
       report_cart: async (args, snap) => {
         const verdict = checkCart(rt, supplier, choice, args, snap);
-        if (verdict.ok) return { final: true, value: verdict, note: `cart verified, total ${gbp(verdict.cart.total)}` };
+        if (verdict.ok) return { final: true, value: verdict, note: `cart verified, total ${formatMoney(verdict.cart.total, rt.job.currency)}` };
         rt.audit.append('cart.rejected', { supplier: supplier.id, reason: verdict.reason, fatal: !!verdict.fatal });
         if (verdict.fatal || ++rejected >= 3) return { final: true, status: 'blocked', reason: verdict.reason };
         return { reply: `Not accepted: ${verdict.reason}`, withPage: true };
       },
     },
   });
-  if (r.status !== 'done' || !r.value?.ok) return { ok: false, reason: r.reason || r.status };
-  rt.audit.append('cart.verified', { supplier: supplier.id, cart: r.value.cart, page_hash: r.value.snap.textHash, url: r.value.snap.url });
-  return r.value;
+  if (r.value?.status) return { ok: true, ...r.value, readback };
+  if (r.status !== 'done' || !r.value?.ok) {
+    const reason = r.reason || r.status;
+    return readback ? {
+      ok: true, status: readback.verified ? 'cart_verified' : 'cart_unverified', stage: 'cart', reason, readback,
+    } : { ok: false, reason };
+  }
+  rt.audit.append('cart.verified', { supplier: supplier.id, stage: r.value.stage, cart: r.value.cart, page_hash: r.value.snap.textHash, url: r.value.snap.url });
+  if (r.value.stage === 'cart') return { ...r.value, status: 'cart_verified', readback };
+  if (!r.value.commitControl) return {
+    ...r.value, status: 'order_control_blocked', reason: 'The final review order control is disabled.', readback,
+  };
+  return { ...r.value, status: 'awaiting_approval', readback };
 }
 
 /** Everything about the reported cart is checked here, against the page, the plan and the budget. */
 export function checkCart(rt, supplier, choice, args, snap) {
+  const currency = rt.job.currency || 'GBP';
+  const digits = currencyDigits(currency);
+  const minor = (value) => value === 0 ? 0 : toMinorUnits(value, digits);
+  const money = (amount) => formatMoney(amount, currency);
   const page = norm(snap.stable);
-  const commit = Object.values(snap.elements).find((e) => !e.disabled && e.role === 'button' && isCommitControl(e, supplier));
-  if (!commit) return { ok: false, reason: 'this page has no button that places the order, so it is not the checkout page yet' };
+  const controls = finalReviewControls(snap, supplier);
+  const stage = controls.length ? 'final_review' : isCartSurface(snap) ? 'cart' : undefined;
+  if (!stage) return { ok: false, reason: 'this page shows neither a cart nor a final review control' };
+  const evidence = stage === 'cart' ? 'cart' : 'checkout page';
   if (snap.arithmetic.length) {
     const a = snap.arithmetic[0];
-    return { ok: false, fatal: true, reason: `the checkout page's own figures do not add up (${a.quantity} × ${a.price} is shown as ${a.shown}); nothing will be ordered from this page` };
+    return { ok: false, fatal: true, reason: `the ${evidence}'s own figures do not add up (${a.quantity} × ${a.price} is shown as ${a.shown}); nothing will be ordered from this page` };
   }
   const lines = Array.isArray(args.lines) ? args.lines : [];
-  const shown = (pence) => page.includes(gbp(pence).toLowerCase());
-  const cart = { lines: [], subtotal: P(args.subtotal), delivery: P(args.delivery || 0), vat: P(args.vat || 0), total: P(args.total) };
+  const amounts = observedAmounts(snap.stable, currency);
+  const shown = (amount) => amounts.has(amount);
+  const cart = { ...(currency !== 'GBP' ? { currency } : {}), lines: [], subtotal: minor(args.subtotal), delivery: minor(args.delivery || 0), vat: minor(args.vat || 0), total: minor(args.total) };
+  if ([cart.subtotal, cart.total, cart.delivery, cart.vat].some((n) => n === undefined)) return { ok: false, reason: 'cart amounts must use the job currency precision' };
   for (const l of lines) {
-    const line = { title: String(l.title || '').trim(), pack: String(l.pack || '').trim(), quantity: Number(l.quantity), unit_price: P(l.unit_price), line_total: P(l.line_total) };
-    if (!line.title || !page.includes(norm(line.title))) return { ok: false, reason: `"${line.title.slice(0, 60)}" is not on the checkout page as written` };
+    const line = { title: String(l.title || '').trim(), pack: String(l.pack || '').trim(), quantity: Number(l.quantity), unit_price: minor(l.unit_price), line_total: minor(l.line_total) };
+    if (!line.title || !page.includes(norm(line.title))) return { ok: false, reason: `"${line.title.slice(0, 60)}" is not on the ${evidence} as written` };
     if (!shown(line.unit_price) || !shown(line.line_total)) return { ok: false, reason: `the amounts for "${line.title.slice(0, 60)}" are not on the page as reported` };
     if (!Number.isInteger(line.quantity) || line.quantity * line.unit_price !== line.line_total) {
-      return { ok: false, reason: `${line.quantity} × ${gbp(line.unit_price)} is not ${gbp(line.line_total)} for "${line.title.slice(0, 60)}"; the page's figures do not add up` };
+      return { ok: false, reason: `${line.quantity} × ${money(line.unit_price)} is not ${money(line.line_total)} for "${line.title.slice(0, 60)}"; the page's figures do not add up` };
     }
     cart.lines.push(line);
   }
-  for (const [label, v] of [['subtotal', cart.subtotal], ['total', cart.total]]) if (!shown(v)) return { ok: false, reason: `the ${label} ${gbp(v)} is not on the page` };
-  if (cart.delivery ? !shown(cart.delivery) : !/free|£0\.00/.test(page)) return { ok: false, reason: 'the delivery charge is not on the page as reported' };
-  if (cart.vat && !shown(cart.vat)) return { ok: false, reason: `the VAT amount ${gbp(cart.vat)} is not on the page` };
+  for (const [label, v] of [['subtotal', cart.subtotal], ['total', cart.total]]) if (!shown(v)) return { ok: false, reason: `the ${label} ${money(v)} is not on the page` };
+  if (cart.delivery ? !shown(cart.delivery) : !/\bfree\b/.test(page) && !shown(0)) return { ok: false, reason: 'the delivery charge is not on the page as reported' };
+  if (cart.vat && !shown(cart.vat)) return { ok: false, reason: `the VAT amount ${money(cart.vat)} is not on the page` };
 
   // The plan: the right things, the right number of them, at the price that was compared.
   const left = [...cart.lines];
@@ -474,17 +558,19 @@ export function checkCart(rt, supplier, choice, args, snap) {
     const got = left.splice(i, 1)[0];
     if (got.quantity !== want.packs) return { ok: false, reason: `"${want.title}" (${want.pack}) has quantity ${got.quantity}; it must be ${want.packs}` };
     if (got.unit_price !== want.price) {
-      return { ok: false, fatal: true, reason: `"${want.title}" is ${gbp(got.unit_price)} at checkout but was ${gbp(want.price)} when compared` };
+      return { ok: false, fatal: true, reason: `"${want.title}" is ${money(got.unit_price)} at checkout but was ${money(want.price)} when compared` };
     }
   }
   if (left.length) return { ok: false, reason: `the cart also holds "${left[0].title}", which is not on the list; remove it` };
 
   const sum = cart.lines.reduce((t, l) => t + l.line_total, 0);
-  if (sum !== cart.subtotal) return { ok: false, reason: `the lines add up to ${gbp(sum)} but the page shows a subtotal of ${gbp(cart.subtotal)}` };
+  if (sum !== cart.subtotal) return { ok: false, reason: `the lines add up to ${money(sum)} but the page shows a subtotal of ${money(cart.subtotal)}` };
   if (cart.subtotal + cart.delivery + cart.vat !== cart.total) {
-    return { ok: false, reason: `${gbp(cart.subtotal)} + ${gbp(cart.delivery)} delivery + ${gbp(cart.vat)} VAT is not the total shown, ${gbp(cart.total)}` };
+    return { ok: false, reason: `${money(cart.subtotal)} + ${money(cart.delivery)} delivery + ${money(cart.vat)} VAT is not the total shown, ${money(cart.total)}` };
   }
-  const budget = P(rt.job.budget);
-  if (cart.total > budget) return { ok: false, fatal: true, reason: `the total ${gbp(cart.total)} is over the budget of ${gbp(budget)}` };
-  return { ok: true, cart, snap, commitControl: { name: commit.name, formAction: commit.formAction, formMethod: commit.formMethod } };
+  const budget = minor(rt.job.budget);
+  if (cart.total > budget) return { ok: false, fatal: true, reason: `the total ${money(cart.total)} is over the budget of ${money(budget)}` };
+  const commit = controls.find(([, el]) => !el.disabled)?.[1];
+  const commitControl = commit && { name: commit.name, formAction: commit.formAction, formMethod: commit.formMethod };
+  return { ok: true, stage, cart, snap, commitControl };
 }

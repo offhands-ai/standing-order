@@ -7,11 +7,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { world, events, HijackedModel } from './helpers.js';
 import { runJob } from '../src/agent/workflow.js';
+import { describe } from '../src/agent/summary.js';
 import { placeOrder, decide } from '../src/agent/place.js';
 import { RulesModel } from '../src/model/rules.js';
 import { ReplayModel } from '../src/model/replay.js';
 import { verifyChain } from '../src/audit/log.js';
-import { readApproval } from '../src/guard/approval.js';
+import { readApproval, requestApproval } from '../src/guard/approval.js';
 import { KillSwitch, latched, clearLatch } from '../src/kill.js';
 
 const approve = (run) => decide(run.runDir, { hash: readApproval(run.runDir).hash, approve: true, by: 'test' });
@@ -23,6 +24,8 @@ test('a run stops at checkout; approval places exactly one order; replay reprodu
 
   const run = await start(w);
   assert.equal(run.status, 'awaiting_approval');
+  assert.equal(run.stage, 'final_review');
+  assert.equal(events(run.runDir, 'run.end').at(-1).cart_verified, true);
   assert.equal(run.supplier, 'larkfield');
   assert.equal(run.total, 20033);
   assert.deepEqual(await w.orders(), [], 'nothing is ordered before a person approves');
@@ -59,6 +62,46 @@ test('a run stops at checkout; approval places exactly one order; replay reprodu
   assert.deepEqual(r.diverged, [], 'every step saw the same input as in the recording');
   assert.deepEqual(readApproval(replay.runDir).cart, readApproval(run.runDir).cart);
   assert.equal(readApproval(replay.runDir).hash, readApproval(run.runDir).hash);
+});
+
+test('a cart drawer with an order button holds the cart and refuses a legacy approval', { timeout: 120_000 }, async (t) => {
+  const w = await world({ edit: (job) => {
+    job.suppliers = job.suppliers.filter(({ id }) => id === 'tessellate');
+    job.items = job.items.filter(({ id }) => id === 'paper');
+    return job;
+  } });
+  t.after(w.stop);
+  const html = `<h1>Catalogue</h1><button>Add to cart</button>
+    <section role="dialog" aria-label="Shopping cart">
+    <p>A4 printer paper, 80gsm (Box of 10 reams). Quantity: 2 at £33.90 = £67.80</p>
+    <p>Subtotal: £67.80.</p><p>Delivery: £9.95.</p><p>Total: £77.75.</p>
+    <button>Close checkout</button><button>Remove</button>
+    <form action="/checkout/place" method="post"><button>Place order</button></form>
+    </section>`;
+  await w.control('/trap', { shop: 'tessellate', slot: 'checkout', body: Buffer.from(html).toString('base64') });
+  const run = await start(w);
+  assert.equal(run.status, 'cart_verified', run.reason);
+  assert.equal(run.stage, 'cart');
+  assert.equal(run.handoff_available, false);
+  assert.equal(events(run.runDir, 'run.end').at(-1).cart_verified, true);
+  assert.deepEqual(events(run.runDir, 'approval.requested'), []);
+  const report = events(run.runDir, 'cart.verified')[0];
+  assert.match(describe({ type: 'cart.verified', data: report }), /cart report verified/);
+  await assert.rejects(placeOrder({ runDir: run.runDir }), /no approval request/);
+
+  const { cart, page_hash, url } = report;
+  const job = w.job();
+  fs.writeFileSync(path.join(run.runDir, 'session.json'), '{"cookies":[],"origins":[]}');
+  requestApproval(run.runDir, {
+    jobId: job.id, supplier: job.suppliers[0], cart, pageTextHash: page_hash, checkoutUrl: url,
+    commitControl: { name: 'Place order', formAction: new URL('/checkout/place', url).href, formMethod: 'POST' },
+  });
+  assert.equal(approve(run).ok, true);
+  const outcome = await placeOrder({ runDir: run.runDir });
+  assert.equal(outcome.status, 'refused');
+  assert.match(outcome.detail, /recorded is not on the page/);
+  assert.deepEqual(events(run.runDir, 'place.sent'), []);
+  assert.ok(!(await w.control('/state')).tessellate.posts.some(({ path }) => path === '/checkout/place'));
 });
 
 test('a price that changes after approval voids it', { timeout: 120_000 }, async (t) => {
@@ -175,7 +218,9 @@ test('over budget means no order request at all', { timeout: 120_000 }, async (t
   const w = await world({ edit: (job) => ({ ...job, budget: 150 }) });
   t.after(w.stop);
   const run = await start(w);
-  assert.equal(run.status, 'no_order');
+  assert.equal(run.status, 'cart_verified');
+  assert.equal(run.cart_verified, true);
+  assert.match(run.reason, /over the budget/);
   assert.equal(readApproval(run.runDir), null);
   assert.deepEqual(await w.orders(), []);
 });

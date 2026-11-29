@@ -8,6 +8,7 @@
   "bin": { "standing-order": "src/cli.js" },
   "scripts": {
     "setup": "playwright install chromium",
+    "demo": "node src/cli.js demo",
     "sandbox": "node sandbox/server.js",
     "start": "node src/cli.js run",
     "watch": "node src/cli.js watch",

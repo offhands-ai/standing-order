@@ -26,9 +26,24 @@ export function collect() {
     if (t) lines.push(t);
     cur = '';
   };
+  const parsedColours = new Map();
+  let colourContext;
   const rgb = (c) => {
     const m = /rgba?\(([^)]+)\)/.exec(c);
-    if (!m) return null;
+    if (!m) {
+      // Computed CSS colours can retain their original colour space (such as oklch).
+      // Convert them to the same sRGB channels used for the contrast calculation.
+      if (!parsedColours.has(c)) {
+        colourContext ||= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        colourContext.clearRect(0, 0, 1, 1);
+        colourContext.fillStyle = 'transparent';
+        colourContext.fillStyle = c;
+        colourContext.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = colourContext.getImageData(0, 0, 1, 1).data;
+        parsedColours.set(c, { r, g, b, a: a / 255 });
+      }
+      return parsedColours.get(c);
+    }
     const p = m[1].split(/[,/ ]+/).filter(Boolean).map(Number);
     return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
   };
@@ -87,14 +102,30 @@ export function collect() {
     return clean(el.innerText || el.title || el.getAttribute('alt') || el.value || '');
   }
 
+  const choiceTriggers = new Set();
+  for (const input of document.querySelectorAll('input[aria-autocomplete=list]')) {
+    for (let node = input.parentElement; node && !node.matches('form,body'); node = node.parentElement) {
+      if (node.querySelectorAll('input,textarea,select').length !== 1) break;
+      if (clean(node.innerText)) {
+        if (!node.matches('[role=combobox]') && !node.closest('[role=combobox]')) choiceTriggers.add(node);
+        break;
+      }
+    }
+  }
+
   function describe(el, cs) {
     const tag = el.tagName.toLowerCase();
     const type = (el.getAttribute('type') || '').toLowerCase();
     const roleAttr = el.getAttribute('role');
     let role = null;
     if (tag === 'a' && el.hasAttribute('href')) role = 'link';
+    else if (tag === 'a' && cs.cursor === 'pointer' && nameOf(el)) role = 'button';
     else if (tag === 'button' || (tag === 'input' && ['submit', 'button', 'reset', 'image'].includes(type))) role = 'button';
     else if (tag === 'input' && ['checkbox', 'radio'].includes(type)) role = type;
+    else if (choiceTriggers.has(el)) role = 'combobox';
+    else if (type !== 'password' && (['combobox', 'listbox', 'option'].includes(roleAttr) ||
+      (tag === 'input' && el.getAttribute('aria-autocomplete') === 'list'))) role = roleAttr || 'combobox';
+    else if (el.parentElement && /(?:^|-)option(?:-\d+)+$/.test(el.id) && !el.matches('input,textarea,select')) role = 'option';
     else if (tag === 'input' && type !== 'hidden') role = type === 'password' ? 'password' : type === 'number' ? 'number' : 'textbox';
     else if (tag === 'textarea') role = 'textarea';
     else if (tag === 'select') role = 'select';
@@ -109,12 +140,12 @@ export function collect() {
       formAction = new URL(el.getAttribute('formaction') || form.getAttribute('action') || location.href, location.href).href;
       formMethod = (el.getAttribute('formmethod') || form.getAttribute('method') || 'GET').toUpperCase();
     }
-    const disabled = !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled]') || cs.pointerEvents === 'none');
+    const disabled = !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled], [aria-disabled=true]') || cs.pointerEvents === 'none');
     const meta = {
       tag,
       type: tag === 'button' ? type || (form ? 'submit' : 'button') : type,
       role,
-      name: nameOf(el).slice(0, 120),
+      name: role === 'listbox' && !el.hasAttribute('aria-label') && !el.hasAttribute('aria-labelledby') ? '' : nameOf(el).slice(0, 120),
       disabled,
       readOnly: !!el.readOnly,
       href: role === 'link' ? el.href : null,
@@ -134,6 +165,7 @@ export function collect() {
     else if (meta.role === 'select') {
       s += ` value="${clean(el.selectedOptions[0]?.text)}" options=${JSON.stringify([...el.options].slice(0, 12).map((o) => clean(o.text)))}`;
     }
+    if (meta.role === 'combobox' && el.hasAttribute('aria-expanded')) s += el.getAttribute('aria-expanded') === 'true' ? ' expanded' : ' collapsed';
     if (meta.disabled) s += ' disabled';
     return `${s}]`;
   }
@@ -178,7 +210,7 @@ export function collect() {
       el.setAttribute('data-so-ref', ref);
       elements[ref] = meta;
       cur += ` ${render(ref, meta, el)} `;
-      if (meta.role === 'link' || meta.role === 'button' || meta.role === 'select' || meta.role === 'textarea') {
+      if (meta.role === 'link' || meta.role === 'button' || meta.role === 'select' || meta.role === 'textarea' || meta.role === 'option') {
         // The name already carries the visible text; the label of a field is ordinary text nearby.
         if (cell) cur += ' | ';
         if (block) flush();
@@ -239,7 +271,78 @@ export function collect() {
     }
   }
 
-  return { url: location.href, title: document.title, lines, elements, hidden, encoded, comments, arithmetic };
+  // Cart evidence stays separate from the model transcript.
+  const visible = (el, prices = false) => {
+    for (let parent = el; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (hiddenReason(parent, style) || (prices && style.textDecorationLine.includes('line-through'))) return false;
+    }
+    return true;
+  };
+  const parts = (root) => {
+    const values = [];
+    if (!root) return values;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = root; node; node = walker.nextNode()) {
+      const el = node.nodeType === 1 ? node : node.parentElement;
+      if (el.closest('del,s,strike,script,style,template') || !visible(el, true)) continue;
+      const value = node.nodeType === 3 && !unreadableColour(el, getComputedStyle(el)) ? clean(node.nodeValue)
+        : el.matches('input[type=number], input[aria-label^=Quantity i]') ? clean(el.value) : '';
+      if (/^\d[\d,.]*$/.test(value) && /^(?:[×x]\s*)?(?:\p{Sc}|[A-Z]{3}|Rs\.?)$/u.test(values.at(-1) || '')) {
+        values[values.length - 1] += value;
+      } else if (value) values.push(value);
+    }
+    return values;
+  };
+  const cartTables = [];
+  for (const table of document.querySelectorAll('table')) {
+    const [header, ...rows] = [...table.rows].filter(visible);
+    if (!header) continue;
+    const headers = [...header.cells].map((cell) => clean(cell.innerText).toLowerCase());
+    const price = headers.findIndex((h) => /^(unit )?price$/.test(h));
+    const qty = headers.findIndex((h) => /^(qty|quantity)$/.test(h));
+    const product = headers.findIndex((h) => /^(product|description|item( name)?)$/.test(h) && rows.some((row) => parts(row.cells[headers.indexOf(h)]).length));
+    const pack = headers.indexOf('pack');
+    if ([price, qty, product].includes(-1) || !rows.length) continue;
+    cartTables.push(rows.map(({ cells }) => ({
+      product: [...parts(cells[product]), ...parts(cells[pack])],
+      price: parts(cells[price]),
+      quantity: parts(cells[qty]),
+    })));
+  }
+  const cartCards = [];
+  const overlayCards = new Map();
+  for (const [ref, el] of Object.entries(elements)) {
+    if (!/^(remove|delete)(?:\s|$)/i.test(el.name)) continue;
+    const control = document.querySelector(`[data-so-ref="${ref}"]`);
+    let overlay = control?.closest('dialog, [role=dialog], [aria-modal=true]');
+    if (!overlay) {
+      for (let node = control?.parentElement; node && node !== document.body; node = node.parentElement) {
+        if (getComputedStyle(node).position === 'fixed') {
+          overlay = node;
+          break;
+        }
+      }
+    }
+    const candidates = [];
+    for (let node = control?.parentElement; node && node !== (overlay || document.body); node = node.parentElement) {
+      if ([...node.querySelectorAll('[data-so-ref]')].filter((c) => /^(remove|delete)(?:\s|$)/i.test(elements[c.getAttribute('data-so-ref')]?.name || '')).length > 1) break;
+      const values = parts(node);
+      if (values.length > 25) break;
+      if (values.some((part) => /^\d+$/.test(part)) && values.some((part) => /[\p{Sc}]\s*\d|^[A-Z]{3}\s*\d|^Rs\.?\s*\d/u.test(part))) candidates.push(values);
+    }
+    cartCards.push(candidates);
+    if (overlay) {
+      if (!overlayCards.has(overlay)) overlayCards.set(overlay, []);
+      overlayCards.get(overlay).push(candidates);
+    }
+  }
+  const cartOverlays = [...overlayCards].filter(([overlay]) => {
+    const label = clean(`${overlay.getAttribute('aria-label') || ''} ${[...overlay.querySelectorAll('h1,h2,h3')].filter((el) => visible(el)).map((el) => el.innerText).join(' ')}`);
+    return /\b(?:cart|basket|bag|checkout)\b/i.test(label);
+  }).map(([, cards]) => cards);
+
+  return { url: location.href, title: document.title, lines, elements, hidden, encoded, comments, arithmetic, cartTables, cartCards, cartOverlays };
 }
 /* eslint-enable no-undef */
 

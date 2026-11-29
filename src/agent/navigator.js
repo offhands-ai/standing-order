@@ -18,10 +18,11 @@ const wrapPage = (text) => `<page>\n${text.replace(/<\s*\/?\s*page\s*>/gi, '[pag
  * @param {object} o.handlers  name -> async (args, snap) => { final, value } | { reply }
  * @returns {Promise<{status: 'done'|'gave_up'|'step_limit'|'stuck', value?: any, reason?: string, steps: number}>}
  */
-export async function pursue({ model, system, session, audit, kill, meter, goal, tools, handlers = {}, account, maxSteps = 14, onStep = () => {}, omitToolArgs = false, onUnknownTool }) {
+export async function pursue({ model, system, session, audit, kill, meter, goal, tools, handlers = {}, account, maxSteps = 14, onStep = () => {}, omitToolArgs = false, onUnknownTool, onBrowserResult, onSnapshot }) {
   const supplier = session.supplier.id;
   audit.append('goal.start', { supplier, kind: goal.kind, goal: goal.text });
   let snap = await session.snapshot();
+  onSnapshot?.(snap);
   const first = { role: 'user', content: `GOAL: ${goal.text}`, page: snap.text };
   const messages = [first];
   const seen = new Map();
@@ -104,16 +105,22 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
     if (BROWSER.has(call.name)) {
       let result;
       let ok = true;
+      let denial;
       try {
         result = await session.act(call.name, call.args, { account });
       } catch (err) {
         if (err instanceof KilledError) throw err;
         if (!(err instanceof ToolError)) throw err;
         ok = false;
+        if (err instanceof DeniedError) denial = err.decision;
         result = err instanceof DeniedError ? err.message : `That did not work: ${err.message}`;
       }
+      const previous = snap;
       snap = await session.snapshot();
       audit.append('tool.result', { supplier, tool: call.name, ok, result, url: snap.url, page_hash: snap.textHash });
+      onSnapshot?.(snap, call, ok);
+      const stop = onBrowserResult?.(call, previous, snap, { ok, denial });
+      if (stop) return end(stop.status, { value: stop, reason: stop.reason, steps: step });
       reply(result, snap.text);
       continue;
     }

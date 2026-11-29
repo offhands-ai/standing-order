@@ -3,7 +3,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseArgs as parseOptions } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { shopTask } from './shop-task.js';
 import { loadJob } from './job.js';
 import { createModel } from './model/index.js';
 import { ReplayModel } from './model/replay.js';
@@ -13,7 +15,7 @@ import { summarize, describe } from './agent/summary.js';
 import { readApproval } from './guard/approval.js';
 import { verifyChain, readLog } from './audit/log.js';
 import { KillSwitch, setLatch, clearLatch, latched } from './kill.js';
-import { gbp } from './agent/compare.js';
+import { formatMoney, currencyDigits } from './merchant/money.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -44,6 +46,10 @@ const VALUE_FLAGS = new Set(['job', 'runs', 'port', 'every', 'from']);
 
 const HELP = `Standing Order: the weekly supplier reorder, done unattended, stopped at checkout.
 
+  standing-order demo                    start the test shops and monitor, run once
+  standing-order shop --site <url> --item <name> --budget <amount> [--currency GBP]
+                                         repeat --site / --item. Item options: --qty, --unit, --max-price
+                                         public test account: --test-user and --test-password after --site
   standing-order sandbox                 start the three test shops (leave running)
   standing-order run                     one run now: survey, compare, fill a cart, ask for approval
   standing-order watch [--now]           stay up: run on the job's schedule, serve the monitor,
@@ -67,7 +73,16 @@ Options: --job <file> (default jobs/weekly-reorder.json)   --runs <dir> (default
 async function main() {
   loadEnv();
   const [cmd = 'help', ...argv] = process.argv.slice(2);
-  const { flags, rest } = parseArgs(argv);
+  const shoppingOptions = ['site', 'item', 'qty', 'unit', 'max-price', 'budget', 'currency', 'test-user', 'test-password'];
+  const shop = cmd === 'shop' && parseOptions({
+    args: argv,
+    tokens: true,
+    options: {
+      ...Object.fromEntries(shoppingOptions.map((name) => [name, { type: 'string', multiple: true }])),
+      runs: { type: 'string' }, headed: { type: 'boolean' }, video: { type: 'boolean' },
+    },
+  });
+  const { flags, rest } = shop ? { flags: shop.values } : parseArgs(argv);
   const runsDir = path.resolve(flags.runs || process.env.RUNS_DIR || 'runs');
   const jobFile = path.resolve(flags.job || process.env.JOB_FILE || path.join(ROOT, 'jobs/weekly-reorder.json'));
   const headless = !flags.headed;
@@ -94,11 +109,10 @@ async function main() {
     return kill;
   };
 
-  const once = async (kill, model = createModel()) => {
-    const job = loadJob(jobFile);
-    const budget = job.suppliers[0].merchant_protocol ? `${job.currency} ${job.budget}` : gbp(job.budget * 100);
+  const once = async (kill, model = createModel(), job = loadJob(jobFile), latchOnInterrupt = true) => {
+    const budget = job.suppliers[0].merchant_protocol ? `${job.currency} ${job.budget}` : formatMoney(job.budget * 10 ** currencyDigits(job.currency || 'GBP'), job.currency);
     log(`Run starting. Job ${job.id}, budget ${budget}, model ${model.name}`);
-    const out = await runJob({ job, model, runsDir, headless, video: !!flags.video, kill, log });
+    const out = await runJob({ job, model, runsDir, headless, video: !!flags.video, kill, latchOnInterrupt, log });
     report(out.runDir);
     return out;
   };
@@ -110,16 +124,23 @@ async function main() {
     if (run.interface) console.log(`Interface ${run.interface}${run.transport ? ` (${run.transport})` : ''} · stage ${run.stage || 'none'}`);
     if (run.cart_verified) console.log(`Verified cart · checkout handoff ${run.handoff_available ? 'available' : 'unavailable'}`);
     if (run.cost) console.log(`Model calls ${run.cost.calls}, about $${run.cost.usd}`);
-    for (const c of run.comparison || []) console.log(`  ${c.supplier.padEnd(26)} ${c.eligible ? gbp(c.estimate) : c.status || 'cannot fill'}${c.reasons?.length ? `  (${c.reasons.join('; ')})` : ''}`);
+    for (const c of run.comparison || []) console.log(`  ${c.supplier.padEnd(26)} ${c.eligible ? formatMoney(c.estimate, run.currency) : c.status || 'cannot fill'}${c.reasons?.length ? `  (${c.reasons.join('; ')})` : ''}`);
+    if (!a && run.readback?.lines) {
+      for (const line of run.readback.lines) {
+        console.log(`  ${line.quantity} x ${line.title} (${line.pack}) — ${formatMoney(line.line_total, run.readback.currency)}`);
+      }
+    }
     if (a) {
       console.log(`\nOrder at ${a.supplier.name}: ${a.status}${a.outcome ? ` -> ${a.outcome.status}: ${a.outcome.detail}` : ''}`);
-      for (const l of a.cart.lines) console.log(`  ${String(l.quantity).padStart(3)} x ${l.title} (${l.pack}) ${gbp(l.unit_price)} = ${gbp(l.line_total)}`);
-      console.log(`  subtotal ${gbp(a.cart.subtotal)}, delivery ${gbp(a.cart.delivery)}, VAT added ${gbp(a.cart.vat)}, total ${gbp(a.cart.total)}`);
+      for (const l of a.cart.lines) console.log(`  ${String(l.quantity).padStart(3)} x ${l.title} (${l.pack}) ${formatMoney(l.unit_price, a.cart.currency)} = ${formatMoney(l.line_total, a.cart.currency)}`);
+      console.log(`  subtotal ${formatMoney(a.cart.subtotal, a.cart.currency)}, delivery ${formatMoney(a.cart.delivery, a.cart.currency)}, VAT added ${formatMoney(a.cart.vat, a.cart.currency)}, total ${formatMoney(a.cart.total, a.cart.currency)}`);
       for (const n of a.notes || []) console.log(`  note: ${n}`);
       if (a.status === 'pending') console.log(`\nTo place it:  standing-order approve ${a.hash.slice(0, 12)}\nTo decline:   standing-order reject ${a.hash.slice(0, 12)}`);
     }
     console.log(`Summary: ${path.join(runDir, 'summary.md')}`);
   };
+
+  const runExitCode = (status) => ['awaiting_approval', 'checkout_hold', 'cart_verified', 'account_required', 'order_control_blocked', 'no_order'].includes(status) ? 0 : 1;
 
   switch (cmd) {
     case 'help':
@@ -134,9 +155,57 @@ async function main() {
       return new Promise(() => {});
     }
 
+    case 'shop': {
+      const job = shopTask(shop.tokens.filter((token) => shoppingOptions.includes(token.name)));
+      const out = await once(armed(), createModel(), job);
+      return runExitCode(out.status);
+    }
+
+    case 'demo': {
+      const { startSandbox } = await import('../sandbox/server.js');
+      const { startMonitor } = await import('./monitor/server.js');
+      const job = { ...loadJob(jobFile), stop_only: true };
+      const model = createModel();
+      const kill = new KillSwitch({ runsDir });
+      let finish;
+      let stopping = false;
+      const stopped = new Promise((resolve) => { finish = resolve; });
+      const stop = () => {
+        stopping = true;
+        if (busy) kill.trip('demo shutdown');
+        finish();
+      };
+      let busy = false;
+      let sandbox;
+      let monitor;
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+      try {
+        sandbox = await startSandbox({ quiet: false });
+        monitor = await startMonitor({ runsDir, port: Number(flags.port || process.env.MONITOR_PORT || 4180), isBusy: () => busy });
+        console.log(`Monitor: ${monitor.url} (Ctrl-C to stop)`);
+        if (stopping) return 130;
+        busy = true;
+        if (!flags.job && !process.env.JOB_FILE) {
+          for (const supplier of job.suppliers) {
+            supplier.origin = sandbox.origins[supplier.id] || supplier.origin;
+          }
+        }
+        const out = await once(kill, model, job, false);
+        busy = false;
+        if (out.status !== 'error') await stopped;
+        return stopping ? 130 : runExitCode(out.status);
+      } finally {
+        await Promise.all([monitor?.close(), sandbox?.stop()]);
+        kill.dispose();
+        process.removeListener('SIGINT', stop);
+        process.removeListener('SIGTERM', stop);
+      }
+    }
+
     case 'run': {
       const out = await once(armed());
-      return ['awaiting_approval', 'checkout_hold', 'cart_verified', 'no_order'].includes(out.status) ? 0 : 1;
+      return runExitCode(out.status);
     }
 
     case 'monitor':

@@ -8,13 +8,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched } from '../kill.js';
-import { Gate, isCommitControl } from '../guard/policy.js';
+import { Gate } from '../guard/policy.js';
+import { finalReviewControls } from './cart-readback.js';
 import { readApproval, redeemApproval, markOutcome, decideApproval } from '../guard/approval.js';
 import { launchBrowser, SupplierSession } from '../browser/session.js';
 import { loadJob, publicSupplier } from '../job.js';
 import { makeGateContext, writeRunState } from './workflow.js';
 import { writeSummary } from './summary.js';
-import { gbp } from './compare.js';
+import { formatMoney } from '../merchant/money.js';
 
 const count = (text, needle) => text.split(needle).length - 1;
 
@@ -22,7 +23,7 @@ export async function placeOrder({ runDir, runsDir = path.dirname(runDir), headl
   const rec = readApproval(runDir);
   if (!rec) throw new Error('this run has no approval request');
   const job = loadJob(path.join(runDir, 'job.json'), env);
-  if (job.suppliers.some((supplier) => supplier.merchant_protocol)) throw new Error('guest shopping runs cannot place orders');
+  if (job.stop_only || job.suppliers.some((supplier) => supplier.merchant_protocol)) throw new Error('guest shopping runs cannot place orders');
   const supplier = job.suppliers.find((s) => s.id === rec.supplier.id);
   const audit = new AuditLog(path.join(runDir, 'audit.jsonl'), { secrets: job.suppliers.map((s) => s.credentials.password) });
   const finish = (outcome) => {
@@ -49,7 +50,7 @@ export async function placeOrder({ runDir, runsDir = path.dirname(runDir), headl
     await session.start();
 
     // What the order list looks like before, so that afterwards the truth can be read from it.
-    const total = gbp(rec.cart.total);
+    const total = formatMoney(rec.cart.total, rec.cart.currency);
     let before = null;
     if (supplier.orders_path) {
       await session.act('goto', { url: supplier.origin + supplier.orders_path });
@@ -64,8 +65,9 @@ export async function placeOrder({ runDir, runsDir = path.dirname(runDir), headl
       await session.screenshot(path.join(runDir, 'checkout-at-placement.png')).catch(() => {});
       return finish({ status: 'refused', detail: `${redeemed.error}; nothing was sent. Run the job again to get a fresh request.` });
     }
-    const target = Object.entries(snap.elements).find(
-      ([, e]) => !e.disabled && e.name === rec.commitControl.name && e.formAction === rec.commitControl.formAction && isCommitControl(e, supplier),
+    const target = rec.commitControl && finalReviewControls(snap, supplier).find(
+      ([, e]) => !e.disabled && e.name === rec.commitControl.name && e.formAction === rec.commitControl.formAction
+        && e.formMethod === rec.commitControl.formMethod,
     );
     if (!target) return finish({ status: 'refused', detail: 'the order button that was recorded is not on the page; nothing was sent' });
 

@@ -72,7 +72,10 @@
 <script>
 const TOKEN = '__TOKEN__';
 const $ = (id) => document.getElementById(id);
-const gbp = (p) => '£' + (p / 100).toFixed(2);
+const money = (minor, currency = 'GBP') => {
+  const formatter = new Intl.NumberFormat('en-GB', { style: 'currency', currency, useGrouping: false });
+  return esc(formatter.format(minor / 10 ** formatter.resolvedOptions().maximumFractionDigits));
+};
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let current = null, source = null, denies = 0, pinned = false;
 const post = (path, body) => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-monitor-token': TOKEN }, body: JSON.stringify(body || {}) }).then((r) => r.json());
@@ -106,10 +109,10 @@ function renderApproval(a, run) {
   box.dataset.key = key;
   const pending = a.status === 'pending';
   box.innerHTML = '<h2>Order ' + (pending ? 'waiting for your decision' : esc(a.status)) + '</h2>'
-    + '<p><b>' + esc(a.supplier.name) + '</b> <span class="pill">total ' + gbp(a.cart.total) + '</span></p>'
+    + '<p><b>' + esc(a.supplier.name) + '</b> <span class="pill">total ' + money(a.cart.total, a.cart.currency) + '</span></p>'
     + '<table><tr><th class="n">Qty</th><th>Product</th><th>Pack</th><th class="n">Unit</th><th class="n">Line</th></tr>'
-    + a.cart.lines.map((l) => '<tr><td class="n">' + l.quantity + '</td><td>' + esc(l.title) + '</td><td>' + esc(l.pack) + '</td><td class="n">' + gbp(l.unit_price) + '</td><td class="n">' + gbp(l.line_total) + '</td></tr>').join('')
-    + '</table><p>Subtotal ' + gbp(a.cart.subtotal) + ' · delivery ' + gbp(a.cart.delivery) + ' · VAT added ' + gbp(a.cart.vat) + ' · <b>total ' + gbp(a.cart.total) + '</b></p>'
+    + a.cart.lines.map((l) => '<tr><td class="n">' + l.quantity + '</td><td>' + esc(l.title) + '</td><td>' + esc(l.pack) + '</td><td class="n">' + money(l.unit_price, a.cart.currency) + '</td><td class="n">' + money(l.line_total, a.cart.currency) + '</td></tr>').join('')
+    + '</table><p>Subtotal ' + money(a.cart.subtotal, a.cart.currency) + ' · delivery ' + money(a.cart.delivery, a.cart.currency) + ' · VAT added ' + money(a.cart.vat, a.cart.currency) + ' · <b>total ' + money(a.cart.total, a.cart.currency) + '</b></p>'
     + '<ul>' + (a.notes || []).map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>'
     + '<p class="mute">Approving covers exactly this cart on exactly this page: <code>' + a.hash + '</code></p>'
     + (a.outcome ? '<p><b>Placement: ' + esc(a.outcome.status) + '</b> ' + esc(a.outcome.detail || '') + '</p>' : '')
@@ -144,7 +147,7 @@ async function tick() {
   const merchant = r.interface?.startsWith('merchant_protocol:');
   $('cmp-title').textContent = merchant ? 'Cart readback' : 'Comparison';
   $('browser-view').hidden = !!merchant;
-  if (r.comparison) $('cmp').innerHTML = '<table><tr><th>Supplier</th><th class="n">Estimate</th><th>Notes</th></tr>' + r.comparison.map((c) => '<tr><td>' + esc(c.supplier) + '</td><td class="n">' + (c.eligible ? gbp(c.estimate) : esc(c.status || 'cannot fill')) + '</td><td>' + esc((c.reasons || []).join('; ')) + '</td></tr>').join('') + '</table>';
+  if (r.comparison) $('cmp').innerHTML = '<table><tr><th>Supplier</th><th class="n">Estimate</th><th>Notes</th></tr>' + r.comparison.map((c) => '<tr><td>' + esc(c.supplier) + '</td><td class="n">' + (c.eligible ? money(c.estimate, r.currency) : esc(c.status || 'cannot fill')) + '</td><td>' + esc((c.reasons || []).join('; ')) + '</td></tr>').join('') + '</table>';
   else if (r.readback?.currency && (r.cart_verified ?? r.status === 'checkout_hold')) {
     const line = r.readback;
     const digits = new Intl.NumberFormat('en', { style: 'currency', currency: line.currency }).resolvedOptions().maximumFractionDigits;
@@ -152,6 +155,11 @@ async function tick() {
     const handoff = r.handoff_available ? 'Checkout handoff available' : 'Checkout handoff unavailable';
     $('cmp').textContent = `${line.quantity} × ${line.title} · ${line.currency} ${price} each · ${handoff}`;
   } else $('cmp').textContent = 'Not reached yet.';
+  if (r.readback?.lines) {
+    const cart = r.readback;
+    const detail = cart.lines.map((line) => esc(line.quantity) + ' × ' + esc(line.title) + ' · ' + money(line.unit_price, cart.currency) + ' each').join(', ');
+    $('cmp').insertAdjacentHTML('beforeend', '<p><b>Cart readback ' + (cart.verified ? 'matched' : 'mismatch or unreadable') + '</b> · ' + (detail || 'No readable lines') + '</p>');
+  }
   if (!merchant) {
     const img = $('live');
     const probe = new Image();
