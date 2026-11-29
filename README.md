@@ -185,7 +185,7 @@ and checkout entry or final review.
 | --- | --- | --- | --- | --- |
 | Swag Labs | Checkout entry reported as `no_order` | `checkout_hold` | Sauce Labs Backpack ×1 at USD 29.99 | Checkout required name and postal code. |
 | Automation Exercise | Stopped before cart | `account_required` | Blue Top ×1 at INR 500 | Checkout prompted for registration or login. |
-| BrowserStack Demo | Stopped at sign-in | `no_order` | No cart reached | Listed username was selected. Overlay prevented subsequent clicks. |
+| BrowserStack Demo | Stopped at sign-in | `no_order` | No cart reached | Signed in with listed choices and recorded an offer. The add-to-cart goal stopped after repeated clicks. |
 | TesterRank QuickKart | No offer recorded | `order_control_blocked` | Cart observed, line unreadable by product | The cart displayed a matching item in manual inspection. The gate refused **PLACE ORDER**. |
 
 Strict passes: **1 of 4**. Product cart matches: **2 of 4**.
