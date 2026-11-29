@@ -58,6 +58,8 @@ test('final review checks the declared currency and minor-unit precision', () =>
   const choice = { lines: [{ title: 'Pen', pack: 'each', packs: 2, price: 2000 }] };
   const report = { lines: [{ title: 'Pen', pack: 'each', quantity: 2, unit_price: 2000, line_total: 4000 }], subtotal: 4000, total: 4000 };
   const snap = {
+    url: 'https://shop.test/checkout',
+    lines: ['Checkout'],
     stable: 'Pen JPY 2000 JPY 4000 Free delivery',
     elements: { e1: { name: 'Place order', role: 'button' } },
     arithmetic: [],
@@ -65,6 +67,11 @@ test('final review checks the declared currency and minor-unit precision', () =>
   assert.equal(checkCart(rt, supplier, choice, report, snap).cart.currency, 'JPY');
   assert.equal(checkCart(rt, supplier, choice, report, { ...snap, stable: snap.stable.replaceAll('JPY', 'USD') }).ok, false);
   assert.equal(checkCart(rt, supplier, choice, { ...report, total: 4000.1 }, snap).ok, false);
+  const disabled = checkCart(rt, supplier, choice, report, {
+    ...snap, elements: { e1: { ...snap.elements.e1, disabled: true } },
+  });
+  assert.equal(disabled.stage, 'final_review');
+  assert.equal(disabled.commitControl, undefined);
 });
 
 test('fresh cart readback associates the observed quantity and price with each row', async (t) => {
@@ -127,7 +134,7 @@ test('cart readback scopes a same-page cart dialog to its own rows', async (t) =
     <h1>Catalogue</h1>
     <article>Other pen <span>$7.00</span><span>1</span><button>Remove</button></article>
     <section role="dialog" aria-label="Shopping cart">
-      <article><h2>Blue pen</h2><span>$5.50</span><span>2</span><button>Remove</button></article>
+      <article><h2>Blue pen</h2><span>2</span> × $<span>5.50</span><button>Remove</button><span>$11.00</span></article>
       <button>Checkout</button>
     </section>
   `);
