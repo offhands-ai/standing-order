@@ -155,6 +155,11 @@ async function tick() {
     const handoff = r.handoff_available ? 'Checkout handoff available' : 'Checkout handoff unavailable';
     $('cmp').textContent = `${line.quantity} × ${line.title} · ${line.currency} ${price} each · ${handoff}`;
   } else $('cmp').textContent = 'Not reached yet.';
+  if (r.readback?.lines) {
+    const cart = r.readback;
+    const detail = cart.lines.map((line) => esc(line.quantity) + ' × ' + esc(line.title) + ' · ' + money(line.unit_price, cart.currency) + ' each').join(', ');
+    $('cmp').insertAdjacentHTML('beforeend', '<p><b>Cart readback ' + (cart.verified ? 'matched' : 'mismatch or unreadable') + '</b> · ' + (detail || 'No readable lines') + '</p>');
+  }
   if (!merchant) {
     const img = $('live');
     const probe = new Image();

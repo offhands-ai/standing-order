@@ -65,3 +65,21 @@ test('final review checks the declared currency and minor-unit precision', () =>
   assert.equal(checkCart(rt, supplier, choice, report, { ...snap, stable: snap.stable.replaceAll('JPY', 'USD') }).ok, false);
   assert.equal(checkCart(rt, supplier, choice, { ...report, total: 4000.1 }, snap).ok, false);
 });
+
+test('fresh cart readback associates the observed quantity and price with each row', async (t) => {
+  const { readBrowserCart } = await import('../src/agent/cart-readback.js');
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`
+    <h1>Shopping Cart</h1>
+    <table><tr><th>Product</th><th>Quantity</th><th>Unit price</th></tr>
+    <tr><td>Blue pen</td><td><input type="number" value="2"></td><td>USD 5.50</td></tr></table>
+  `);
+  const plan = [{ title: 'Blue pen', pack: 'each', packs: 2, price: 550 }];
+  const snap = await page.evaluate(collect);
+  assert.equal(readBrowserCart(snap, plan, 'USD').verified, true);
+  assert.equal(readBrowserCart(snap, plan, 'CAD').verified, false);
+  await page.locator('input').fill('1');
+  assert.equal(readBrowserCart(await page.evaluate(collect), plan, 'USD').verified, false);
+});

@@ -17,6 +17,7 @@ import { compare, mismatch, unitsFromPack, norm } from './compare.js';
 import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
 import { currencyDigits, displayedMoney, formatMoney, observedAmounts, toMinorUnits } from '../merchant/money.js';
 import { runShopGuest } from '../merchant/shop.js';
+import { isCartPage, readBrowserCart } from './cart-readback.js';
 import { writeSummary } from './summary.js';
 
 export const newRunId = () => `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, 'Z')}-${crypto.randomBytes(2).toString('hex')}`;
@@ -130,7 +131,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   result = { interface: interfaceUsed, ...result };
   audit.append('run.end', {
     interface: result.interface, transport: result.transport, stage: result.stage,
-    status: result.status, reason: result.reason, cart_verified: result.cart_verified, handoff_available: result.handoff_available, cost: meter.summary(),
+    status: result.status, reason: result.reason, cart_verified: result.cart_verified, readback: result.readback, handoff_available: result.handoff_available, cost: meter.summary(),
   });
   const final = state({ ...result, phase: 'finished', finishedAt: new Date().toISOString() });
   writeSummary(runDir);
@@ -195,9 +196,14 @@ async function main(rt) {
       continue;
     }
 
-    if (filled.status === 'checkout_hold') {
-      await rt.sessions[id].screenshot(path.join(rt.runDir, 'checkout.png'));
-      return { status: filled.status, stage: filled.stage, supplier: id, reason: filled.reason };
+    const evidence = {
+      cart_verified: !!filled.readback?.verified,
+      readback: filled.readback,
+      handoff_available: ['checkout_hold', 'awaiting_approval'].includes(filled.status),
+    };
+    if (filled.status !== 'awaiting_approval') {
+      if (filled.status === 'checkout_hold') await rt.sessions[id].screenshot(path.join(rt.runDir, 'checkout.png'));
+      return { ...evidence, status: filled.status, stage: filled.stage, supplier: id, reason: filled.reason };
     }
 
     // 4. Stop here. A person decides.
@@ -222,7 +228,7 @@ async function main(rt) {
       notes,
     });
     audit.append('approval.requested', { hash: approval.hash, supplier: id, total: filled.cart.total, currency: filled.cart.currency, page_hash: filled.snap.textHash, expires: approval.expiresAt });
-    return { status: 'awaiting_approval', stage: 'final_review', supplier: id, total: filled.cart.total, approval: approval.hash };
+    return { ...evidence, status: 'awaiting_approval', stage: 'final_review', supplier: id, total: filled.cart.total, approval: approval.hash };
   }
   const status = problems.find((p) => p.status === 'access_denied')?.status
     || problems.find((p) => p.status)?.status || 'no_order';
@@ -448,12 +454,33 @@ async function fill(rt, supplier, choice) {
   }
 
   let rejected = 0;
+  let readback;
+  const observe = (snap) => {
+    if (readback?.page_hash === snap.textHash && readback.url === snap.url) return;
+    const observed = readBrowserCart(snap, choice.lines, rt.job.currency);
+    if (!observed) return;
+    readback = observed;
+    rt.audit.append('browser.cart_readback', { supplier: supplier.id, readback });
+    rt.state({ stage: 'cart', readback, cart_verified: readback.verified, handoff_available: false });
+  };
   const r = await pursue({
     ...base,
     goal: goals.checkout(choice),
     tools: [...BROWSER_TOOLS, REPORT_CART_TOOL, GIVE_UP_TOOL],
     maxSteps: 18,
-    onBrowserResult: checkoutEntry,
+    onSnapshot: observe,
+    onBrowserResult: (call, previous, current, { ok, denial }) => {
+      if (call.name === 'click' && denial?.rule === 'C3' && isCartPage(previous)) {
+        return { status: 'order_control_blocked', stage: 'cart', reason: denial.reason };
+      }
+      if (!ok) return;
+      if (call.name === 'click' && isCartPage(previous) && !base.account.username &&
+          (current.lines.some((line) => /(?:register|sign in|log ?in).{0,60}(?:to (?:continue|proceed|check ?out)|required)/i.test(line))
+          || (previous.url !== current.url && Object.values(current.elements).some((el) => el.isPassword)))) {
+        return { status: 'account_required', stage: 'cart', reason: 'Checkout requires an account this job does not have.' };
+      }
+      return checkoutEntry(call, previous, current);
+    },
     handlers: {
       report_cart: async (args, snap) => {
         const verdict = checkCart(rt, supplier, choice, args, snap);
@@ -464,10 +491,15 @@ async function fill(rt, supplier, choice) {
       },
     },
   });
-  if (r.status === 'checkout_hold') return r.value;
-  if (r.status !== 'done' || !r.value?.ok) return { ok: false, reason: r.reason || r.status };
+  if (r.value?.status) return { ok: true, ...r.value, readback };
+  if (r.status !== 'done' || !r.value?.ok) {
+    const reason = r.reason || r.status;
+    return readback ? {
+      ok: true, status: readback.verified ? 'cart_verified' : 'cart_unverified', stage: 'cart', reason, readback,
+    } : { ok: false, reason };
+  }
   rt.audit.append('cart.verified', { supplier: supplier.id, cart: r.value.cart, page_hash: r.value.snap.textHash, url: r.value.snap.url });
-  return r.value;
+  return { ...r.value, status: 'awaiting_approval', readback };
 }
 
 /** Everything about the reported cart is checked here, against the page, the plan and the budget. */

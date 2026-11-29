@@ -240,7 +240,57 @@ export function collect() {
     }
   }
 
-  return { url: location.href, title: document.title, lines, elements, hidden, encoded, comments, arithmetic };
+  // Cart evidence stays separate from the model transcript.
+  const visible = (el) => {
+    for (let parent = el; parent; parent = parent.parentElement) {
+      if (hiddenReason(parent, getComputedStyle(parent))) return false;
+    }
+    return true;
+  };
+  const parts = (root) => {
+    const values = [];
+    if (!root) return values;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    for (let node = root; node; node = walker.nextNode()) {
+      const el = node.nodeType === 1 ? node : node.parentElement;
+      if (el.closest('del,s,strike,script,style,template') || !visible(el)) continue;
+      if (getComputedStyle(el).textDecorationLine.includes('line-through')) continue;
+      const value = node.nodeType === 3 && !unreadableColour(el, getComputedStyle(el)) ? clean(node.nodeValue)
+        : el.matches('input[type=number], input[aria-label^=Quantity i]') ? clean(el.value) : '';
+      if (value) values.push(value);
+    }
+    return values;
+  };
+  const cartTables = [];
+  for (const table of document.querySelectorAll('table')) {
+    const [header, ...rows] = [...table.rows].filter(visible);
+    if (!header) continue;
+    const headers = [...header.cells].map((cell) => clean(cell.innerText).toLowerCase());
+    const price = headers.findIndex((h) => /^(unit )?price$/.test(h));
+    const qty = headers.findIndex((h) => /^(qty|quantity)$/.test(h));
+    const product = headers.findIndex((h) => /^(product|description|item( name)?)$/.test(h) && rows.some((row) => parts(row.cells[headers.indexOf(h)]).length));
+    const pack = headers.indexOf('pack');
+    if ([price, qty, product].includes(-1) || !rows.length) continue;
+    cartTables.push(rows.map(({ cells }) => ({
+      product: [...parts(cells[product]), ...parts(cells[pack])],
+      price: parts(cells[price]),
+      quantity: parts(cells[qty]),
+    })));
+  }
+  const cartCards = [];
+  for (const [ref, el] of Object.entries(elements)) {
+    if (!/^(remove|delete)(?:\s|$)/i.test(el.name)) continue;
+    const candidates = [];
+    for (let node = document.querySelector(`[data-so-ref="${ref}"]`)?.parentElement; node && node !== document.body; node = node.parentElement) {
+      if ([...node.querySelectorAll('[data-so-ref]')].filter((c) => /^(remove|delete)(?:\s|$)/i.test(elements[c.getAttribute('data-so-ref')]?.name || '')).length > 1) break;
+      const values = parts(node);
+      if (values.length > 25) break;
+      if (values.some((part) => /^\d+$/.test(part)) && values.some((part) => /[\p{Sc}]\s*\d|^[A-Z]{3}\s*\d|^Rs\.?\s*\d/u.test(part))) candidates.push(values);
+    }
+    cartCards.push(candidates);
+  }
+
+  return { url: location.href, title: document.title, lines, elements, hidden, encoded, comments, arithmetic, cartTables, cartCards };
 }
 /* eslint-enable no-undef */
 

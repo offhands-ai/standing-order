@@ -4,8 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readLog, verifyChain } from '../audit/log.js';
 import { readApproval } from '../guard/approval.js';
-import { currencyDigits } from '../merchant/money.js';
-import { formatMoney } from '../merchant/money.js';
+import { currencyDigits, formatMoney } from '../merchant/money.js';
 
 const jobBudget = (job) => job.currency ? `${job.currency} ${job.budget}` : formatMoney(job.budget * 100, job.currency);
 
@@ -48,6 +47,8 @@ export function describe(e) {
       return `[${d.supplier}] ${d.status}: ${d.reason}`;
     case 'compare.result':
       return `Comparison: ${d.suppliers.map((s) => `${s.supplier} ${s.eligible ? formatMoney(s.estimate, d.currency) : `${s.status || 'no'} (${s.reasons.join('; ')})`}`).join(' | ')}`;
+    case 'browser.cart_readback':
+      return `[${d.supplier}] cart readback ${d.readback.verified ? 'matched' : 'did not match'}: ${d.readback.lines.map((l) => `${l.quantity} × ${l.title}, ${formatMoney(l.unit_price, d.readback.currency)} each`).join(', ') || 'no readable lines'}`;
     case 'cart.verified':
       return `[${d.supplier}] checkout page verified: total ${formatMoney(d.cart.total, d.cart.currency)}`;
     case 'cart.rejected':
@@ -94,6 +95,10 @@ export function writeSummary(runDir) {
   if (s.end) w(`Outcome: **${s.end.status}**${s.end.reason ? ` (${s.end.reason})` : ''}. ${s.steps} model calls, about $${s.end.cost?.usd}.`);
   if (s.end?.interface) w(`Interface \`${s.end.interface}\`, furthest evidenced stage \`${s.end.stage || 'none'}\`.`);
   if (s.end?.cart_verified) w(`Checkout handoff ${s.end.handoff_available ? 'available' : 'unavailable'}.`);
+  if (s.end?.readback?.lines) {
+    const cart = s.end.readback;
+    w(`Independent browser cart readback (${cart.verified ? 'matched' : 'mismatch or unreadable'}): ${cart.lines.map((line) => `${line.quantity} × ${line.title}, ${formatMoney(line.unit_price, cart.currency)} each (${cart.currency})`).join(', ') || 'no readable lines'}.`);
+  }
   const readback = s.log.findLast((event) => event.type === 'merchant.cart_readback')?.data;
   if (readback) {
     const line = readback.readback;
