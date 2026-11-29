@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { browserOfferPrice, checkoutEntry } from '../src/agent/workflow.js';
+
+test('browser offers accept whole and decimal prices in the job currency', () => {
+  assert.equal(browserOfferPrice('₹2,500', 'INR'), 250000);
+  assert.equal(browserOfferPrice('Rs. 500', 'INR'), 50000);
+  assert.equal(browserOfferPrice('$29.99', 'USD'), 2999);
+  assert.equal(browserOfferPrice('£5', 'GBP'), 500);
+  for (const text of ['500', '£500', 'Rs. 50–60', 'Rs. 1,00', 'Rs. 0']) {
+    assert.equal(browserOfferPrice(text, 'INR'), null);
+  }
+});
+
+test('a successful checkout click can stop at a details form with no approval', () => {
+  const call = { name: 'click', args: { ref: 'e1' } };
+  const cart = { url: 'https://example.test/cart', elements: { e1: { name: 'Checkout' } } };
+  const details = {
+    url: 'https://example.test/step-one',
+    lines: ['Checkout: Your Information'],
+    elements: { e1: { role: 'textbox', name: 'Zip/Postal Code' } },
+  };
+  assert.equal(checkoutEntry(call, cart, details)?.status, 'checkout_hold');
+  assert.equal(checkoutEntry(call, cart, { ...details, url: cart.url }), undefined);
+  assert.equal(checkoutEntry(call, cart, { ...details, lines: ['Shopping Cart'] }), undefined);
+  assert.equal(checkoutEntry(call, cart, { ...details, elements: {} }), undefined);
+  assert.equal(checkoutEntry(call, {
+    ...cart, elements: { e1: { name: 'Checkout', disabled: true } },
+  }, details), undefined);
+});

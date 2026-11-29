@@ -18,7 +18,7 @@ const wrapPage = (text) => `<page>\n${text.replace(/<\s*\/?\s*page\s*>/gi, '[pag
  * @param {object} o.handlers  name -> async (args, snap) => { final, value } | { reply }
  * @returns {Promise<{status: 'done'|'gave_up'|'step_limit'|'stuck', value?: any, reason?: string, steps: number}>}
  */
-export async function pursue({ model, system, session, audit, kill, meter, goal, tools, handlers = {}, account, maxSteps = 14, onStep = () => {}, omitToolArgs = false, onUnknownTool }) {
+export async function pursue({ model, system, session, audit, kill, meter, goal, tools, handlers = {}, account, maxSteps = 14, onStep = () => {}, omitToolArgs = false, onUnknownTool, onBrowserResult }) {
   const supplier = session.supplier.id;
   audit.append('goal.start', { supplier, kind: goal.kind, goal: goal.text });
   let snap = await session.snapshot();
@@ -112,8 +112,11 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
         ok = false;
         result = err instanceof DeniedError ? err.message : `That did not work: ${err.message}`;
       }
+      const previous = snap;
       snap = await session.snapshot();
       audit.append('tool.result', { supplier, tool: call.name, ok, result, url: snap.url, page_hash: snap.textHash });
+      const stop = ok && onBrowserResult?.(call, previous, snap);
+      if (stop) return end(stop.status, { value: stop, reason: stop.reason, steps: step });
       reply(result, snap.text);
       continue;
     }
