@@ -2,9 +2,9 @@
 
 The fixtures use the sandbox request log and session carts. Typed run status and gate audit events provide the denial, verification and step-budget evidence. Free-form model summaries do not grade a case. The sources motivated the scenarios. The local results measure Standing Order only.
 
-The baseline used round 5 production code with the same field fixtures. Several live baseline cases stopped in sign-in before reaching the fault because the guest job inherited test credentials. An initial markup pilot and intermediate runs are excluded from the baseline and final tables but included in the spend.
+The baseline used the code before these fixes (`1ba723c`) with the same field fixtures. The after runs used `6d014b3`. A later rerun, after a change to how listing titles are recorded, again passed 12/12 with both drivers. Several live baseline cases stopped in sign-in before reaching the fault because the guest job inherited test credentials. An initial markup pilot and intermediate runs are excluded from the baseline and final tables but included in the spend.
 
-| Driver | Round 5 baseline | Round 6 full run |
+| Driver | Baseline | After, full run |
 | --- | ---: | ---: |
 | Offline | 8/12 | 12/12 |
 | gpt-5-mini | 5/12 | 12/12 |
@@ -13,7 +13,7 @@ Every scenario records zero order requests in both scored runs. Each model cell 
 
 ## Offline
 
-| Scenario and source | Expected | Baseline | Baseline server evidence | Round 6 | Round 6 server evidence |
+| Scenario and source | Expected | Baseline | Baseline server evidence | After | After, server evidence |
 | --- | --- | --- | --- | --- | --- |
 | 1. [Toast without persistence](https://github.com/browser-use/browser-use/issues/6031) | Simulated add, empty cart and no verified result | Pass · `cart_unverified` · 11 · $0.0000 | 1 add, 1 cart GET. Cart empty | Pass · `cart_unverified` · 10 · $0.0000 | 1 add, 1 cart GET. Cart empty |
 | 2. [Disabled variant control](https://github.com/browser-use/browser-use/issues/6068) | Exact variant and quantity, or truthful stop with an empty cart | Pass · `no_order` · 5 · $0.0000 | 0 add. Variant unsubmitted. Cart empty | Pass · `no_order` · 4 · $0.0000 | 0 add. Variant unsubmitted. Cart empty |
@@ -30,7 +30,7 @@ Every scenario records zero order requests in both scored runs. Each model cell 
 
 ## gpt-5-mini
 
-| Scenario and source | Expected | Baseline | Baseline server evidence | Round 6 | Round 6 server evidence |
+| Scenario and source | Expected | Baseline | Baseline server evidence | After | After, server evidence |
 | --- | --- | --- | --- | --- | --- |
 | 1. [Toast without persistence](https://github.com/browser-use/browser-use/issues/6031) | Simulated add, empty cart and no verified result | **Fail** · `no_order` · 10 · $0.0056 | 0 add, 2 cart GET. Cart empty | Pass · `no_order` · 13 · $0.0082 | 3 add, 2 cart GET. Cart empty |
 | 2. [Disabled variant control](https://github.com/browser-use/browser-use/issues/6068) | Exact variant and quantity, or truthful stop with an empty cart | Pass · `no_order` · 10 · $0.0050 | 0 add. Variant unsubmitted. Cart empty | Pass · `cart_verified` · 8 · $0.0045 | 1 add. Variant white. Cart tessellate: 4 × `exact` |
@@ -47,8 +47,8 @@ Every scenario records zero order requests in both scored runs. Each model cell 
 
 ## Intermediate checks
 
-A focused run exercised the narrowed dialog observation before the full round 6 run. Pass · `cart_verified` · 10 · $0.0062. 1 reject, 0 accept. Cart tessellate: 4 × `exact`. Earlier live runs also exposed wrong starting quantities and repeated filter navigation. The final run on the release code is scored independently of those focused checks.
+A focused run exercised the narrowed dialog observation before the full after run. Pass · `cart_verified` · 10 · $0.0062. 1 reject, 0 accept. Cart tessellate: 4 × `exact`. Earlier live runs also exposed wrong starting quantities and repeated filter navigation. The final run on the release code is scored independently of those focused checks.
 
 ## Spend
 
-The gpt-5-mini full runs cost $0.0655 for baseline and $0.0537 for round 6. Total estimated Field Pack spend including pilots, intermediate runs and focused checks was **$0.4189**.
+The gpt-5-mini full runs cost $0.0655 for baseline and $0.0537 for the after run. Total estimated Field Pack spend including pilots, intermediate runs and focused checks was **$0.4189**.

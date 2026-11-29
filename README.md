@@ -26,12 +26,12 @@ Fortune reported that 57% of trips matched the shopper's needs and 23% of U.S. c
 
 Run the local field fixtures with `npm run field`.
 
-| Driver | Round 5 baseline | Round 6 |
+| Driver | Before the fixes (`1ba723c`) | After (`6d014b3`) |
 | --- | ---: | ---: |
 | Offline | 8/12 | 12/12 |
 | gpt-5-mini | 5/12 | 12/12 |
 
-Both final runs recorded zero order requests. The case-by-case results include the baseline failures, request evidence and model costs. [Field Failure Pack results](tests/field-pack/RESULTS.md)
+Both after runs recorded zero order requests. The case-by-case results include the baseline failures, request evidence and model costs. [Field Failure Pack results](tests/field-pack/RESULTS.md)
 
 ## Run it
 
@@ -47,7 +47,9 @@ Playwright Chromium, then rerun the demo. An installed Google Chrome also works 
 is detected automatically when Playwright Chromium is missing.
 
 Open the printed monitor URL (by default <http://127.0.0.1:4180>). The demo starts all
-three local shops, compares offers, fills a cart and stops at checkout. The monitor
+three local shops, compares offers, fills a cart and stops at the final review page
+without asking to place anything (`cart_verified`, stage `final_review`). The approval
+step is under [Scheduled jobs and approval](#scheduled-jobs-and-approval). The monitor
 shows tool calls, gate decisions, flagged pages and cost. Press Ctrl-C to stop the
 monitor and shops. The local demo needs no account or payment card. Without a key it
 uses a repeatable driver for the three built-in shops, with the same gate and audit log.
@@ -181,8 +183,8 @@ or place orders. See [SAFETY.md](SAFETY.md#guest-shopping-through-shop) for job 
 
 ## Development storefronts
 
-Round 3 reran the same seven jobs with the browser source at `3c188d9`, OpenAI gpt-5-mini
-and Chrome. A strict pass requires an independent cart match and observed checkout entry or final review.
+These tables are from earlier revisions and were not rerun on the current code. Seven
+practice shops were run with the browser source at `3c188d9`, OpenAI gpt-5-mini and Chrome. A strict pass requires an independent cart match and observed checkout entry or final review.
 
 | Practice shop | Status | Furthest observed stage | Independent cart readback |
 | --- | --- | --- | --- |
@@ -198,7 +200,7 @@ Strict passes **1 of 7**. Independent cart matches **4 of 7**.
 
 ## First fresh storefront set
 
-The following results were measured in round 2 with browser source `b10cb08`, OpenAI gpt-5-mini and Chrome.
+The following results were measured earlier, with browser source `b10cb08`, OpenAI gpt-5-mini and Chrome.
 
 | Practice shop | Recorded status | Furthest observed stage | Independent cart readback |
 | --- | --- | --- | --- |
