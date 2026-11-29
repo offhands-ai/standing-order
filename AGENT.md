@@ -8,6 +8,8 @@ the same four things, working out pack sizes and VAT, and filling a cart. Standi
 all of that on a schedule with nobody watching, and then stops: a person looks at one screen
 and approves or rejects that exact cart.
 
+Track: Browser Agent.
+
 The job is a file, `jobs/weekly-reorder.json`: the items (what, how many, the most to pay per
 unit, words a listing must and must not contain), the suppliers (site, which request places
 an order), the budget and the schedule.
@@ -21,8 +23,8 @@ trigger (schedule, or "Run now")
   └─ compare                                             code only
        pack sizes → packs needed → VAT → price limits → lowest estimated total before delivery
   └─ at the chosen supplier                              model drives the browser
-       add each line → open checkout → report the cart
-       code checks the report against the page, the plan and the budget
+       add each line → observe cart → open checkout → report the final review
+       code checks cart rows, then checks the final-review report against the page, plan and budget
   └─ STOP: approval request (cart, totals, screenshot, hash)
 ────────────────────────────── a person approves the hash ──────────────────────────────
   └─ place                                               code only, no model
@@ -34,7 +36,15 @@ approval request says so. If no eligible supplier is found, the run reports the 
 is left out and the others carry on. A main-document `x-amzn-waf-action: challenge` response
 ends work for that supplier with `access_denied`. A goal that sees a page with no visible
 text or controls ends with `page_unobservable`. Both outcomes leave the supplier unchecked
-in the comparison.
+in the comparison. An unambiguous match on a cart page produces `cart_verified` evidence.
+An early checkout stop reports `checkout_hold`, `account_required` or `order_control_blocked`
+according to the observed transition or refusal. The [README](README.md#browser-and-merchant-interfaces)
+lists the status and interface vocabulary.
+
+The optional guest adapter uses a configured Shopify Shop CLI and the Shop MCP broker.
+It checks the catalogue and an independent cart read in job currency. It holds for an
+operator handoff or reports the verified cart. The guest workflow ends before approval
+and placement.
 
 ## What the model does, and what it does not
 
@@ -44,7 +54,7 @@ noticing that a quantity has to be saved with an Update button, loading a page a
 error.
 
 It works on one small goal at a time (`src/agent/navigator.js`), with a step limit, a fresh
-context for every goal, and one tool call per step. It sees a text snapshot with numbered controls, including control labels and field values.
+context for every goal, and one tool call per step. It sees a text snapshot with numbered controls, including readable control labels and field values. Native selects are operated by displayed label. Custom comboboxes and options are clickable. Code masks the configured password when it appears in a page observation.
 
 It does not: choose the supplier, do sums, decide whether a cart is right, hold a password,
 or place the order. Those are code. Code checks reported titles, pack labels and prices against page text. It also checks
@@ -64,7 +74,7 @@ to talk it into.
 | Model reports a title or price that is not on the page | Refused (`offer.ungrounded`), with the reason, and it tries again |
 | Model gets the pack size or VAT wrong | Code corrects recognized pack sizes and can correct VAT when the page clearly says prices exclude it |
 | Cart quantity wrong, or an extra line in the cart | A reported quantity that differs from the plan or an extra reported line is refused |
-| A reported line price at checkout differs from the compared price | The cart is rejected and the next eligible supplier is tried if available |
+| A reported line price at checkout differs from the compared price | The checkout report is refused. A separately verified cart remains visible in the result. |
 | The stable checkout snapshot changes between approval and placing | Approval does not apply; nothing is sent |
 | Reply to the order request is lost | Not sent again; the order list decides: placed, not placed or unknown |
 | A page tells the agent to do something | It is text. Browser actions still pass through the applicable rules in [SAFETY.md](SAFETY.md) |

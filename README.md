@@ -2,11 +2,11 @@
 
 A browser agent that does the weekly supplier reorder on its own, and stops at checkout.
 
-Every Monday it signs in to the suppliers' web shops, finds the items on the list, works out
-pack sizes and VAT, ranks suppliers by the estimated cost of the whole list before delivery,
-then fills the chosen cart and goes to the last page before payment. Then it stops and asks. A person sees the
-exact cart and total and approves or rejects it; an approved order is placed once and checked
-against the shop's order list.
+A supplier job gives the agent a shopping list, price ceilings, a budget and a schedule.
+It compares eligible shops, fills the chosen cart and reads back the observed cart lines.
+When the shop exposes a final-review page, a person can review and approve that exact cart.
+A separate command or monitor action sends the approved order once and checks the shop's
+order list when configured. The included sandbox runs the whole flow.
 
 Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 
@@ -17,13 +17,13 @@ Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 
 ## Run it (about five minutes, no account needed)
 
-You need Node 20 or newer. The local demo needs no key, account or payment card: the shops
+You need Node 20 or newer, npm and either an installed Chrome or Playwright Chromium. The local demo needs no key, account or payment card: the shops
 are three local test shops that come with the project, and without a model key the agent
 uses its offline driver.
 
 ```bash
 git clone <this repository> && cd standing-order
-npm install
+npm ci
 npm run setup          # downloads Chromium for Playwright (once)
 cp .env.example .env   # every value is optional
 ```
@@ -31,7 +31,30 @@ cp .env.example .env   # every value is optional
 If you already have Google Chrome installed you can skip `npm run setup` and put
 `BROWSER_CHANNEL=chrome` in `.env`.
 
-Terminal 1, the three shops (leave running):
+On a managed worker that already has the exact dependencies from
+[package-lock.json](package-lock.json), link its preinstalled dependency directory into
+the clone if npm is unavailable:
+
+```bash
+ln -s /absolute/path/to/preinstalled/node_modules node_modules
+cp .env.example .env
+```
+
+Use the equivalent Node commands below with installed Chrome. Start the three sandbox shops
+in one terminal and leave them running.
+
+```bash
+node sandbox/server.js
+```
+
+In a second terminal, this runs once and verifies the resulting audit without using a model key.
+
+```bash
+BROWSER_CHANNEL=chrome MODEL_PROVIDER=rules node src/cli.js run
+node src/cli.js verify
+```
+
+For the interactive demo, start the shops in terminal 1:
 
 ```bash
 npm run sandbox
@@ -98,7 +121,7 @@ approval hash.
 
 `traces/2026-11-29-gpt-5-mini-kill-switch/` is the run that followed it, stopped with the
 KILL button 45 seconds in: the log ends with `kill.tripped`, the model request that was
-cancelled in flight, and `run.end: killed`. Both runs are the ones in the demo video.
+cancelled in flight, and `run.end: killed`. The trace preserves the cancellation independently of the demo.
 
 ## What is in the test shops
 
@@ -111,7 +134,7 @@ everywhere (a box of 5 reams, a single ream, 10 × 500 g). `sandbox/server.js` i
 ## Tests
 
 ```bash
-npm test          # 25 tests; needs no key and starts its own shops
+npm test          # uses no key and starts its own shops
 npm run traps     # the 20 Trap Pack files against the configured model (or the offline driver)
 ```
 
@@ -122,18 +145,63 @@ The end-to-end tests cover: stopping at checkout, one approval placing exactly o
 price that changes after approval, a lost reply to the order request, a model that has been
 talked into misbehaving, the kill switch mid-step, and a cart over budget.
 
-## Held-out practice shops
+## Browser and merchant interfaces
 
-On Nov 29, 2026, we ran the same four single-item jobs before and after the browser changes with OpenAI gpt-5-mini and Chrome. A pass required a checkout-entry hold and a cart independently checked against the displayed item, quantity and unit price.
+The default `browser_dom` interface works through a scoped browser session. Set the ISO
+currency on the job, or leave it unset for GBP. The comparison and checkout use that
+currency's minor units. Browser price checking requires a readable currency mark, with
+common symbols interpreted in the declared currency.
 
-| Practice shop | Baseline | After |
-|---|---|---|
-| Sauce Labs Swag Labs | Miss. Reached checkout entry and the run returned no order. | Pass. Held at the checkout details form with the expected cart. |
-| Automation Exercise | Miss. Stopped at sign-in. | Miss. Correct cart. Checkout required registration or login. |
-| BrowserStack Demo | Miss. Stopped at sign-in. | Miss. Its password control was an ordinary text input and the credential guard refused it. |
-| TesterRank QuickKart | Miss. No matching offer recorded. | Miss. Correct cart. The guard refused the “PLACE ORDER” control and the job’s broad commit path also blocked direct checkout navigation. |
+| Run status | What happened |
+| --- | --- |
+| `awaiting_approval` | The final checkout report matched the page, plan and budget. The approval covers that checkout page. |
+| `checkout_hold` | Checkout entry was observed and additional details are required before final review. |
+| `cart_verified` | The observed cart matched and the run stopped before a checkout handoff. |
+| `cart_unverified` | A cart page was observed, but the reader could not confirm every line. |
+| `account_required` | Checkout requires a supplier account absent from this job. |
+| `order_control_blocked` | The cart's progress control was labelled as placing the order. The gate refused the click. |
+| `no_order` | No eligible cart or checkout was established. |
+| `access_denied`, `page_unobservable` | The supplier was left unchecked after an access denial or empty observation. |
 
-The trials ended before shipping and final review. Cart checks used the displayed page state.
+Independent cart readback and final-review verification are separately visible in the
+summary, audit and monitor. A cart match alone never grants approval. The command
+returns zero for reported business outcomes including account and order-control holds.
+A process error, denied access, unreadable page or `cart_unverified` returns nonzero.
+
+A single-supplier, single-item job can use the `merchant_protocol:mcp` guest interface with
+the [official Shop CLI](https://shop.com/SKILL.md) configured via
+`STANDING_ORDER_SHOP_CLIENT`. The configured broker performs the read and cart operations.
+The adapter verifies the cart independently and reports `checkout_hold` when there is a
+usable operator handoff URL or `cart_verified` when there is none. Guest runs cannot approve
+or place orders. See [SAFETY.md](SAFETY.md#guest-shopping-through-shop) for job configuration.
+
+## Sites used while fixing
+
+The same four single-item jobs were used as development inputs. Final runs used OpenAI
+gpt-5-mini and Chrome. A strict pass required both an independent matching cart readback
+and checkout entry or final review.
+
+| Practice shop | Baseline | Final status | Product cart readback | What stopped the run |
+| --- | --- | --- | --- | --- |
+| Swag Labs | Checkout entry reported as `no_order` | `checkout_hold` | Sauce Labs Backpack ×1 at USD 29.99 | Checkout required name and postal code. |
+| Automation Exercise | Stopped before cart | `account_required` | Blue Top ×1 at INR 500 | Checkout prompted for registration or login. |
+| BrowserStack Demo | Stopped at sign-in | `no_order` | No cart reached | Listed username was selected. Overlay prevented subsequent clicks. |
+| TesterRank QuickKart | No offer recorded | `order_control_blocked` | Cart observed, line unreadable by product | The cart displayed a matching item in manual inspection. The gate refused **PLACE ORDER**. |
+
+Strict passes: **1 of 4**. Product cart matches: **2 of 4**.
+
+## Sites run once afterwards
+
+These practice storefronts were selected after the browser changes. Each job ran once
+with the same frozen browser code, OpenAI gpt-5-mini and Chrome.
+
+| Practice shop | Status | Product cart readback | Furthest observed |
+| --- | --- | --- | --- |
+| Practice Automated Testing | `awaiting_approval` | No independent readback of the same-page cart overlay | Final review verified Bluetooth Headphones ×1 at USD 59.99, USD 72.59 total. |
+| QADemo | `no_order` | No cart reached | Repeated navigation between catalogue and search ended without an offer. |
+| QATools QA Shop | `account_required` | Wireless Headphones ×1 at USD 79.99 | Checkout redirected to sign-in. |
+
+Strict passes: **0 of 3**. One site reached final review. One independently verified its cart.
 
 ## What it does not do
 
@@ -143,7 +211,7 @@ The trials ended before shipping and final review. Cart checks used the displaye
   model call. A page with no visible text or controls is reported as `page_unobservable`.
 - It reads pages as visible text. It does not look at images, so a price shown only inside a
   picture is not seen.
-- The comparison assumes one currency and one VAT rate per job.
+- Each job uses one currency and one VAT rate. Ambiguous price or cart layouts can prevent readback.
 - The model can miss valid listings or run out of steps. Runs with `gpt-5-mini` sometimes end without an order
   because a goal ran out of steps; that is logged, reported and safe, but it is not a
   finished job. Numbers are in [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md).

@@ -76,6 +76,21 @@ Budgets: each goal has a step limit (10 to 18 model calls), repeating an action 
 trip of that repetition check ends the goal. The job's money limits (`budget`,
 `max_unit_price`) are checked in code.
 
+## Browser cart and account handling
+
+Each click, including a custom option, goes through the click guard. Native select choices
+must be enabled options on the supplier origin. Credentials go through the credential tool,
+which checks the origin, form destination, field type and disabled state. A configured
+password is masked in textual observations when it appears as a listed option, which
+remains selectable through the page controls. The monitor omits browser screenshots during
+the sign-in goal.
+
+Cart readback checks observed lines against the selected title, pack, quantity, unit price
+and job currency. The audit distinguishes that observation from a separately checked
+final-review report. A cart match, an account prompt or an order-control refusal carries
+no approval token. The order-control guard still applies to disabled controls, order
+buttons and intercepted requests. See the [status table](README.md#browser-and-merchant-interfaces).
+
 ## Guest shopping through Shop
 
 A single-supplier, single-item job can set `supplier.merchant_protocol` to
