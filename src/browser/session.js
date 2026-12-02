@@ -58,6 +58,9 @@ export class SupplierSession {
     this.commit = null;
     this.inflight = new Set();
     this.lastNet = 0;
+    this.failedWrites = 0;
+    // A quantity typed into a field that the page has not been asked to save.
+    this.unsavedQuantity = null;
   }
 
   async start() {
@@ -79,16 +82,21 @@ export class SupplierSession {
       const quiet = req.method() === 'GET' || req.method() === 'HEAD';
       const d = this.gate.check(action, { quiet });
       this.sent++;
+      if (!quiet) this.unsavedQuantity = null;
       if (!d.allow) return route.abort('blockedbyclient');
-      if (d.rule !== 'R3') return route.continue();
-      // The request that places the order is sent from here, once. A browser left to
-      // itself quietly sends a request again when the connection drops; this does not.
+      const commit = d.rule === 'R3';
+      const backgroundWrite = !quiet && ['fetch', 'xhr'].includes(req.resourceType());
+      if (!commit && !backgroundWrite) return route.continue();
+      // Send commits and asynchronous writes once. Chromium can resend a write
+      // automatically if the peer closes the connection before answering.
       try {
         const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: NAV_TIMEOUT });
-        this.commit = { status: response.status() };
+        if (commit) this.commit = { status: response.status() };
+        if (backgroundWrite && response.status() >= 500) this.failedWrites++;
         return await route.fulfill({ response });
       } catch (err) {
-        this.commit = { error: String(err.message).split('\n')[0].slice(0, 200) };
+        if (backgroundWrite) this.failedWrites++;
+        if (commit) this.commit = { error: String(err.message).split('\n')[0].slice(0, 200) };
         return route.abort('connectionreset').catch(() => {});
       }
     });
@@ -108,14 +116,19 @@ export class SupplierSession {
     this.context.on('requestfailed', (r) => net(r, false));
 
     this.page = await this.context.newPage();
+    this.page.on('framenavigated', (frame) => {
+      if (frame === this.page.mainFrame()) this.unsavedQuantity = null;
+    });
     this.page.on('response', (res) => {
       const req = res.request();
       const header = 'x-amzn-waf-action';
       if (this.accessFailure || !req.isNavigationRequest() || req.resourceType() !== 'document'
-        || req.frame() !== this.page.mainFrame() || res.headers()[header] !== 'challenge') return;
-      const evidence = { httpStatus: res.status(), header, value: 'challenge', origin: new URL(res.url()).origin };
+        || req.frame() !== this.page.mainFrame()) return;
+      const challenge = res.headers()[header] === 'challenge';
+      if (!challenge && ![401, 403].includes(res.status())) return;
+      const evidence = { httpStatus: res.status(), ...(challenge ? { header, value: 'challenge' } : {}), origin: new URL(res.url()).origin };
       this.accessFailure = new SupplierPageError('access_denied',
-        `not checked because access was denied (HTTP ${evidence.httpStatus}, ${header}: ${evidence.value}, ${evidence.origin})`, evidence);
+        `not checked because access was denied (HTTP ${evidence.httpStatus}, ${challenge ? `${header}: ${evidence.value}, ` : ''}${evidence.origin})`, evidence);
     });
     this.context.on('page', (p) => {
       if (p !== this.page) {
@@ -183,6 +196,7 @@ export class SupplierSession {
     snap.text = this.maskSecrets(renderForModel(snap));
     snap.stable = stableText(snap);
     snap.textHash = sha256(snap.stable);
+    if (this.unsavedQuantity) snap.unsavedQuantity = this.unsavedQuantity;
     this.snap = snap;
     const note = (type, items) => {
       for (const item of items) {
@@ -215,11 +229,37 @@ export class SupplierSession {
     const now = await this.locator(ref)
       .evaluate((el) => ({
         disabled: !!(el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('fieldset[disabled], [aria-disabled=true]') || getComputedStyle(el).pointerEvents === 'none'),
+        coveredByModal: !!document.querySelector('dialog:modal') && !el.closest('dialog:modal'),
         name: (el.getAttribute('aria-label') || el.innerText || el.value || '').replace(/\s+/g, ' ').trim().slice(0, 120),
       }))
       .catch(() => null);
     if (!now) throw new ToolError(`control ${ref} is no longer on the page`);
-    return { ...meta, disabled: meta.disabled || now.disabled, name: meta.name || now.name };
+    const decline = meta.modal && Object.entries(this.snap.elements).find(([, el]) => el.modal === meta.modal && !el.disabled &&
+      el.role === 'button' && /^(?:reject|decline)(?: all| optional cookies)?$|^(?:essential|necessary)(?: cookies)? only$/i.test(el.name));
+    return {
+      ...meta, disabled: meta.disabled || now.disabled, name: meta.name || now.name,
+      coveredByModal: now.coveredByModal, declineRef: decline?.[0],
+    };
+  }
+
+  async checkAddQuantity(ref, target, viaEnter = false) {
+    if (!Number.isInteger(target)) return;
+    const mismatch = await this.locator(ref).evaluate((el, { target, viaEnter }) => {
+      const form = el.form;
+      if (!form) return;
+      const add = /^(?:add|put)\b.{0,60}\b(?:cart|basket|bag)\b/i;
+      const isAdd = (control) => control.type === 'submit' && add.test(
+        (control.getAttribute('aria-label') || control.innerText || control.value || '').trim());
+      if (!(viaEnter ? [...form.elements].some(isAdd) : isAdd(el))) return;
+      const fields = [...form.elements].filter((field) =>
+        field.matches('input[type=number]') && !field.matches(':disabled,[readonly]') && field.hasAttribute('data-so-ref') &&
+        /\b(?:qty|quantity)\b/i.test([field.name, field.getAttribute('aria-label'), ...[...field.labels].map((label) => label.innerText)].join(' ')));
+      if (fields.length !== 1) return;
+      const [field] = fields;
+      if ((field.min && target < Number(field.min)) || (field.max && target > Number(field.max)) || field.valueAsNumber === target) return;
+      return field.getAttribute('data-so-ref');
+    }, { target, viaEnter });
+    if (mismatch) throw new ToolError(`set the add form's quantity control ${mismatch} to the planned quantity ${target} before submitting`);
   }
 
   /**
@@ -274,6 +314,7 @@ export class SupplierSession {
       case 'click': {
         const el = await this.live(args.ref);
         must(this.gate.check({ kind: 'click', ref: args.ref, element: el }));
+        if (el.type === 'submit') await this.checkAddQuantity(args.ref, extra.addQuantity);
         const before = this.page.url();
         // No `force`: Playwright itself refuses to click a control that is disabled or covered.
         await this.locator(args.ref).click({ timeout: ACTION_TIMEOUT });
@@ -286,12 +327,18 @@ export class SupplierSession {
         must(this.gate.check({ kind: 'type', ref: args.ref, element: el, text, submit: !!args.submit }));
         await this.locator(args.ref).fill(text);
         if (args.submit) {
+          await this.checkAddQuantity(args.ref, extra.addQuantity, true);
           const sent = this.sent;
           await this.locator(args.ref).press('Enter');
           await this.settle();
           // Many pages ignore Enter in a field; say so rather than let it pass for a save.
+          if (this.sent === sent && /^\d+$/.test(text)) this.unsavedQuantity = { field: el.name, text };
           if (this.sent === sent) return `typed "${text}" and pressed Enter, but the page sent nothing: Enter does not submit this field. Look for a button that does (Update, Save, Add, Search).`;
           return `typed "${text}" and pressed Enter, now at ${this.page.url()}`;
+        }
+        if (/^\d+$/.test(text)) {
+          this.unsavedQuantity = { field: el.name, text };
+          return `typed "${text}". The page has sent nothing, so this is not saved yet. Press the button that saves it (Update, Save, Add).`;
         }
         return `typed "${text}" (not submitted yet)`;
       }

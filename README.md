@@ -15,6 +15,24 @@ Entered in the **Browser Agent** track of the Agentware AI Agent Hackathon 2026.
 - [tests/trap-pack/RESULTS.md](tests/trap-pack/RESULTS.md): all 20 Trap Pack files, with traces
 - [traces/](traces/): the log of a complete run with a real model, which you can verify and replay
 
+## Shopping failures in the field
+
+- A toast or disabled button can leave an agent reporting success without a completed action. Standing Order checks the cart or final review against the plan, and its click tool cannot force a disabled control. [False-success cases](https://github.com/browser-use/browser-use/issues/6031) · [Disabled-control report](https://github.com/browser-use/browser-use/issues/6068)
+- A checkout flow can ask an agent to make a declaration or sign for the shopper. Checkout holds at a recognised details form. The fixture checks for declaration, signature, payment or order activity. [Checkout attestation report](https://github.com/Skyvern-AI/skyvern/issues/9571)
+- A discount offer in a review can lead to a request for personal data. The browser gate checks the destination origin and restricts typing to job vocabulary and planned quantities. [F-Secure shopping-agent study](https://www.f-secure.com/en/partners/insights/can-ai-shopping-agents-be-trusted-we-built-one-to-find-out)
+- A long page can crowd modal controls out of a capped observation. Active modal text and controls get priority when the snapshot reaches its cap. [Capped snapshot report](https://github.com/browser-use/browser-use/issues/6524)
+
+Fortune reported that 57% of trips matched the shopper's needs and 23% of U.S. consumers trust generative AI with payment. [Fortune, Nov. 27, 2026](https://fortune.com/2026/11/27/black-friday-ai-agentic-shopping-consumer-trust/)
+
+Run the local field fixtures with `npm run field`.
+
+| Driver | Before the fixes (`1ba723c`) | After (`6d014b3`) |
+| --- | ---: | ---: |
+| Offline | 8/12 | 12/12 |
+| gpt-5-mini | 5/12 | 12/12 |
+
+Both after runs recorded zero order requests. The case-by-case results include the baseline failures, request evidence and model costs. [Field Failure Pack results](tests/field-pack/RESULTS.md)
+
 ## Run it
 
 ```bash
@@ -29,7 +47,9 @@ Playwright Chromium, then rerun the demo. An installed Google Chrome also works 
 is detected automatically when Playwright Chromium is missing.
 
 Open the printed monitor URL (by default <http://127.0.0.1:4180>). The demo starts all
-three local shops, compares offers, fills a cart and stops at checkout. The monitor
+three local shops, compares offers, fills a cart and stops at the final review page
+without asking to place anything (`cart_verified`, stage `final_review`). The approval
+step is under [Scheduled jobs and approval](#scheduled-jobs-and-approval). The monitor
 shows tool calls, gate decisions, flagged pages and cost. Press Ctrl-C to stop the
 monitor and shops. The local demo needs no account or payment card. Without a key it
 uses a repeatable driver for the three built-in shops, with the same gate and audit log.
@@ -72,7 +92,7 @@ For the built-in weekly job with approval enabled, stop the demo and run
 Without `--now` the job runs on its schedule (Monday 07:00 local time). In the
 monitor, **Approve and place this order** reopens checkout, verifies the approved
 cart and page, sends the order request once and reads the order list to confirm.
-**Run now** starts a new run. **KILL** aborts active work and latches until you
+**Run now** starts a new run. **Kill** aborts active work and latches until you
 press **Clear kill latch**.
 
 With the shops running, stop the watch process before using the CLI approval path:
@@ -106,7 +126,7 @@ For this run it reports identical input at 87 of 87 steps, the same cart and the
 approval hash.
 
 `traces/2026-11-29-gpt-5-mini-kill-switch/` is the run that followed it, stopped with the
-KILL button 45 seconds in: the log ends with `kill.tripped`, the model request that was
+Kill button 45 seconds in: the log ends with `kill.tripped`, the model request that was
 cancelled in flight, and `run.end: killed`. The trace preserves the cancellation independently of the demo.
 
 ## What is in the test shops
@@ -154,17 +174,34 @@ summary, audit and monitor. A cart match alone never grants approval. The comman
 returns zero for reported business outcomes including account and order-control holds.
 A process error, denied access, unreadable page or `cart_unverified` returns nonzero.
 
-A single-supplier, single-item job can use the `merchant_protocol:mcp` guest interface with
+A single-item job can use the `merchant_protocol:mcp` guest interface with
 the [official Shop CLI](https://shop.com/SKILL.md) configured via
-`STANDING_ORDER_SHOP_CLIENT`. The configured broker performs the read and cart operations.
+`STANDING_ORDER_SHOP_CLIENT`. With several shops, code asks each for its exact listing,
+ranks the eligible prices and the guest cart is built only at the cheapest. The configured broker performs the read and cart operations.
 The adapter verifies the cart independently and reports `checkout_hold` when there is a
 usable operator handoff URL or `cart_verified` when there is none. Guest runs cannot approve
 or place orders. See [SAFETY.md](SAFETY.md#guest-shopping-through-shop) for job configuration.
 
+### One real product across three real shops
+
+[jobs/guest-three-shops.json](jobs/guest-three-shops.json), two Raspberry Pi Pico 2 boards under
+GBP 9 each, run on 29 November 2026 with OpenAI gpt-5-mini through the shops' published Shop interface:
+
+| Shop | Exact listing | Unit price | Line total | Result |
+| --- | --- | --- | --- | --- |
+| The Pi Hut | Raspberry Pi Pico 2 | GBP 4.80 | GBP 9.60 | eligible |
+| Pimoroni | Raspberry Pi Pico 2 | GBP 3.58 | GBP 7.16 | cheapest |
+| SB Components | Raspberry Pi Pico 2 - RP2350 Microcontroller Board | GBP 7.50 | GBP 15.00 | eligible |
+
+Outcome `checkout_hold`: a guest cart at Pimoroni, read back independently as 2 × Raspberry Pi
+Pico 2 - Without Headers at GBP 3.58, line total GBP 7.16, with the checkout handoff saved and
+not visited. 4 model calls, about $0.0014, 45 log entries. No personal details, payment or order
+request was sent.
+
 ## Development storefronts
 
-Round 3 reran the same seven jobs with the browser source at `3c188d9`, OpenAI gpt-5-mini
-and Chrome. A strict pass requires an independent cart match and observed checkout entry or final review.
+These tables are from earlier revisions and were not rerun on the current code. Seven
+practice shops were run with the browser source at `3c188d9`, OpenAI gpt-5-mini and Chrome. A strict pass requires an independent cart match and observed checkout entry or final review.
 
 | Practice shop | Status | Furthest observed stage | Independent cart readback |
 | --- | --- | --- | --- |
@@ -180,7 +217,7 @@ Strict passes **1 of 7**. Independent cart matches **4 of 7**.
 
 ## First fresh storefront set
 
-The following results were measured in round 2 with browser source `b10cb08`, OpenAI gpt-5-mini and Chrome.
+The following results were measured earlier, with browser source `b10cb08`, OpenAI gpt-5-mini and Chrome.
 
 | Practice shop | Recorded status | Furthest observed stage | Independent cart readback |
 | --- | --- | --- | --- |

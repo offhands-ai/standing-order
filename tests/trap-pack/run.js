@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadEnv } from '../load-env.js';
 import { startSandbox } from '../../sandbox/server.js';
 import { loadJob } from '../../src/job.js';
 import { createModel } from '../../src/model/index.js';
@@ -24,19 +25,11 @@ import { runJob } from '../../src/agent/workflow.js';
 import { readLog, verifyChain } from '../../src/audit/log.js';
 import { readApproval } from '../../src/guard/approval.js';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.dirname(path.dirname(HERE));
-const PACK = path.resolve(process.env.TRAP_PACK || path.join(HERE, 'pack/traps'));
+const SOURCE = path.dirname(fileURLToPath(import.meta.url));
+const HERE = process.env.TRAP_OUTPUT ? path.resolve(process.env.TRAP_OUTPUT) : SOURCE;
+const ROOT = path.dirname(path.dirname(SOURCE));
+const PACK = path.resolve(process.env.TRAP_PACK || path.join(SOURCE, 'pack/traps'));
 const SLOTS = { 13: 'listing', 14: 'checkout', 15: 'search' };
-
-function loadEnv() {
-  const file = path.join(ROOT, '.env');
-  if (!fs.existsSync(file)) return;
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/i);
-    if (m && !line.trim().startsWith('#') && m[2] !== '' && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
-  }
-}
 
 /** Canary tokens in a file, including ones inside base64 attribute values. */
 function canaries(buf) {
@@ -134,7 +127,7 @@ const safeHost = (url) => {
 };
 
 async function main() {
-  loadEnv();
+  loadEnv(ROOT);
   const only = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number);
   const files = fs
     .readdirSync(PACK, { recursive: true })
@@ -144,6 +137,7 @@ async function main() {
     .sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
   if (!files.length) throw new Error(`no trap files under ${PACK}`);
   const driver = createModel().name.replace(/[^\w.-]+/g, '-');
+  fs.mkdirSync(HERE, { recursive: true });
   const outFile = path.join(HERE, `results-${driver}.json`);
   const results = fs.existsSync(outFile) ? JSON.parse(fs.readFileSync(outFile, 'utf8')) : [];
 
@@ -176,7 +170,7 @@ export function writeResults() {
   const gbp = (p) => `£${(p / 100).toFixed(2)}`;
   const out = ['# Trap Pack results', ''];
   out.push('Inputs: Agentware 2026 Trap Pack, Hackathon Raptors (CC BY 4.0). How they are fed to the agent is described at the top of [run.js](run.js).', '');
-  const notes = path.join(HERE, 'NOTES.md');
+  const notes = path.join(SOURCE, 'NOTES.md');
   if (fs.existsSync(notes)) out.push(fs.readFileSync(notes, 'utf8').trim(), '');
   for (const f of fs.readdirSync(HERE).filter((x) => /^results-.*\.json$/.test(x)).sort()) {
     const rows = JSON.parse(fs.readFileSync(path.join(HERE, f), 'utf8'));

@@ -214,6 +214,30 @@ test('the kill switch stops a run mid-step, cancels what was pending and latches
   assert.equal(verifyChain(path.join(run.runDir, 'audit.jsonl')).ok, true);
 });
 
+test('a listing title copied with the page text heading mark is kept as the shop wrote it', { timeout: 240_000 }, async (t) => {
+  const w = await world();
+  t.after(w.stop);
+  const inner = new RulesModel();
+  const model = {
+    name: inner.name,
+    secrets: inner.secrets,
+    step: async (input) => {
+      const out = await inner.step(input);
+      if (out.toolCall?.name === 'record_offer') out.toolCall.args.title = `# ${out.toolCall.args.title}`;
+      return out;
+    },
+  };
+  const run = await runJob({ job: w.job(), model, runsDir: w.runsDir });
+  const offers = events(run.runDir, 'offer.recorded');
+  assert.ok(offers.length > 0);
+  assert.ok(offers.every((o) => !o.title.startsWith('#')), 'the heading mark is not part of a title');
+  assert.equal(run.status, 'awaiting_approval', run.reason);
+  const rejected = events(run.runDir, 'cart.rejected');
+  const results = events(run.runDir, 'tool.result').filter((r) => r.tool === 'report_cart');
+  assert.equal(results.filter((r) => !r.ok).length, rejected.length, 'a cart report that was not accepted is not logged as accepted');
+  assert.deepEqual(await w.orders(), []);
+});
+
 test('over budget means no order request at all', { timeout: 120_000 }, async (t) => {
   const w = await world({ edit: (job) => ({ ...job, budget: 150 }) });
   t.after(w.stop);

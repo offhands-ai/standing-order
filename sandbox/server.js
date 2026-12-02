@@ -470,7 +470,7 @@ const tessLogin = (err = '') => `${err ? `<p><b>${err}</b></p>` : ''}<form metho
 
 const THEMES = { northgate, larkfield, tessellate };
 
-function shopServer(id, state) {
+function shopServer(id, state, fixture) {
   const def = SHOPS[id];
   return http.createServer(async (req, res) => {
     try {
@@ -501,6 +501,7 @@ function shopServer(id, state) {
         return send(res, 500, '<!doctype html><title>Error</title><h1>500 Internal Server Error</h1><p>Something went wrong on our side.</p>', headers);
       }
       if (url.pathname === '/favicon.ico') return send(res, 204, '');
+      if (fixture) return await fixture({ id, state, sess, url, req, res, form: parseForm(raw), send, redirect });
       await THEMES[id].handle({ def, state, sess, url, req, res, form: isJson ? {} : parseForm(raw), json });
     } catch (err) {
       send(res, 500, `<h1>500</h1><pre>${esc(err.stack)}</pre>`);
@@ -549,7 +550,7 @@ function controlServer(states) {
 // Tessellate's search fails once per session by default, so every run exercises a retry.
 const DEFAULT_FAULTS = { tessellate: { flakyFirstSearch: true } };
 
-export async function startSandbox({ quiet = true, ports = {} } = {}) {
+export async function startSandbox({ quiet = true, ports = {}, fixture } = {}) {
   const states = {};
   const servers = [];
   const listen = (srv, port) => new Promise((resolve, reject) => srv.once('error', reject).listen(port, '127.0.0.1', resolve));
@@ -557,7 +558,7 @@ export async function startSandbox({ quiet = true, ports = {} } = {}) {
   for (const id of Object.keys(SHOPS)) {
     states[id] = newState();
     Object.assign(states[id].faults, DEFAULT_FAULTS[id] || {});
-    const srv = shopServer(id, states[id]);
+    const srv = shopServer(id, states[id], fixture);
     await listen(srv, ports[id] ?? SHOPS[id].port);
     origins[id] = `http://127.0.0.1:${srv.address().port}`;
     servers.push(srv);

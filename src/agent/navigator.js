@@ -28,6 +28,7 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
   const seen = new Map();
   let nudged = false;
   let id = 0;
+  let unchangedSurveyNavigations = 0;
 
   const end = (status, extra = {}) => {
     audit.append('goal.end', { supplier, kind: goal.kind, status, ...extra, value: undefined, summary: extra.reason || extra.summary });
@@ -104,10 +105,11 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
 
     if (BROWSER.has(call.name)) {
       let result;
+      const failedWrites = session.failedWrites;
       let ok = true;
       let denial;
       try {
-        result = await session.act(call.name, call.args, { account });
+        result = await session.act(call.name, call.args, { account, addQuantity: goal.kind === 'add_line' ? goal.line?.packs : undefined });
       } catch (err) {
         if (err instanceof KilledError) throw err;
         if (!(err instanceof ToolError)) throw err;
@@ -119,8 +121,16 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       snap = await session.snapshot();
       audit.append('tool.result', { supplier, tool: call.name, ok, result, url: snap.url, page_hash: snap.textHash });
       onSnapshot?.(snap, call, ok);
-      const stop = onBrowserResult?.(call, previous, snap, { ok, denial });
+      const stop = await onBrowserResult?.(call, previous, snap, { ok, denial, uncertainWrite: session.failedWrites > failedWrites });
       if (stop) return end(stop.status, { value: stop, reason: stop.reason, steps: step });
+      if (goal.kind === 'find_offers' && snap.textHash !== previous.textHash) unchangedSurveyNavigations = 0;
+      if (goal.kind === 'find_offers' && ok && snap.textHash === previous.textHash
+          && (call.name === 'goto' || (call.name === 'type' && call.args.submit)
+            || (call.name === 'click' && (previous.url !== snap.url || previous.elements[call.args.ref]?.role === 'link')))) {
+        if (++unchangedSurveyNavigations >= 4) {
+          return end('stuck', { reason: 'the survey kept navigating without changing the visible results', steps: step });
+        }
+      }
       reply(result, snap.text);
       continue;
     }
@@ -129,13 +139,14 @@ export async function pursue({ model, system, session, audit, kill, meter, goal,
       return end('gave_up', { reason: omitToolArgs ? 'model ended the guest goal' : String(call.args.reason || '').slice(0, 300), steps: step });
     }
     const handler = handlers[call.name];
-    if (!handler) {
+    const out = handler ? await handler(call.args, snap) : undefined;
+    if (!out) {
       if (call.name === 'done') return end('done', { summary: omitToolArgs ? undefined : String(call.args.summary || '').slice(0, 300), steps: step });
       reply(`Tool ${call.name} is not available for this goal.`);
       continue;
     }
-    const out = await handler(call.args, snap);
-    audit.append('tool.result', { supplier, tool: call.name, ok: !out.reply || !!out.accepted, result: out.reply || out.note || 'accepted' });
+    const refused = out.final && out.status && out.status !== 'done';
+    audit.append('tool.result', { supplier, tool: call.name, ok: refused ? false : !out.reply || !!out.accepted, result: out.reply || out.note || (refused ? `Not accepted: ${out.reason || out.status}` : 'accepted') });
     if (out.final) return end(out.status || 'done', { value: out.value, reason: out.reason, summary: out.note, steps: step });
     reply(out.reply, out.withPage ? snap.text : undefined);
   }

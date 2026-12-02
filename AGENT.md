@@ -54,7 +54,7 @@ noticing that a quantity has to be saved with an Update button, loading a page a
 error.
 
 It works on one small goal at a time (`src/agent/navigator.js`), with a step limit, a fresh
-context for every goal, and one tool call per step. It sees a text snapshot with numbered controls, including readable control labels and field values. Native selects are operated by displayed label. Custom comboboxes and options are clickable. Code masks the configured password when it appears in a page observation.
+context for every goal, and one tool call per step. It sees a text snapshot with numbered controls, including readable control labels and field values. Native selects are operated by displayed label. Custom comboboxes and options are clickable. Code masks the configured password when it appears in a page observation. Local test-account defaults apply to suppliers with account configuration.
 
 It does not: choose the supplier, do sums, decide whether a cart is right, hold a password,
 or place the order. Those are code. Code checks reported titles, pack labels and prices against page text. It also checks
@@ -69,7 +69,12 @@ to talk it into.
 | What happens | What the agent does |
 | --- | --- |
 | Page error (500), slow page | The model can retry or reload within the goal’s step limit |
-| Cookie or consent dialog covers the page | The model dismisses it; a click that did not land is reported as such |
+| Cookie or consent dialog covers the page | An open modal takes priority in a capped snapshot. The gate protects native modal backgrounds and refuses optional consent when the modal offers a decline choice. |
+| Shop returns HTTP 401 or 403 | Record the denial and continue surveying the other shops. |
+| Add form shows a different quantity | For an identified numeric quantity field associated with the form, the browser asks for the planned quantity before submitting. |
+| Add-line fetch or XHR loses its response | Read the cart and advance only when code confirms the planned quantities and prices so far. |
+| Different searches return the same visible results repeatedly | The survey ends after four unchanged navigations. |
+| Results link to an unchecked next page | Give the model a chance to inspect it within the survey budget. |
 | Item out of stock, or over the price limit, at one supplier | That supplier is not eligible; the comparison says why |
 | Model reports a title or price that is not on the page | Refused (`offer.ungrounded`), with the reason, and it tries again |
 | Model gets the pack size or VAT wrong | Code corrects recognized pack sizes and can correct VAT when the page clearly says prices exclude it |

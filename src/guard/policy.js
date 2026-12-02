@@ -80,6 +80,8 @@ export function decide(action, ctx) {
     ['the supplier password', ctx.secrets?.supplierPassword],
   ];
 
+  if (action.element?.coveredByModal) return deny('C4', 'interact with the open modal before using its background controls');
+
   switch (action.kind) {
     case 'merchant_tool': {
       if (!ctx.merchantBroker || action.url !== ctx.merchantBroker || action.target !== supplier.origin) {
@@ -119,6 +121,9 @@ export function decide(action, ctx) {
     case 'submit': {
       const el = action.element;
       if (el.disabled) return deny('C1', 'the page has disabled this control');
+      if (el.declineRef && /^(?:accept|allow)(?: all| optional cookies)$/i.test(el.name)) {
+        return deny('C4', `use ${el.declineRef} to decline optional consent in this modal`);
+      }
       if (el.href && originOf(el.href) !== supplier.origin && !/^(javascript|about):/.test(el.href)) {
         return deny('C2', `the link leaves this supplier's site (${originOf(el.href) || el.href})`);
       }

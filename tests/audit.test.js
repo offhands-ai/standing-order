@@ -89,3 +89,24 @@ test('a rejected or expired request cannot be redeemed', () => {
   const old = requestApproval(dir2, { jobId: 'j', supplier, cart, pageTextHash: 'p1', ttlHours: -1 });
   assert.match(decideApproval(dir2, { hash: old.hash, approve: true }).error, /expired/);
 });
+
+test('the monitor leaves an approval undecided while the run that asked is still finishing', async (t) => {
+  const { startMonitor } = await import('../src/monitor/server.js');
+  const runsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'so-monitor-'));
+  const runDir = path.join(runsDir, '20261129T000000Z-test');
+  fs.mkdirSync(runDir);
+  let busy = true;
+  const approved = [];
+  const mon = await startMonitor({ runsDir, port: 0, isBusy: () => busy, onApproved: (id) => approved.push(id) });
+  t.after(() => mon.close());
+  const post = () => fetch(mon.url + 'api/approve', { method: 'POST', headers: { 'content-type': 'application/json', 'x-monitor-token': mon.token }, body: JSON.stringify({ run: '20261129T000000Z-test', hash: 'x' }) });
+  const early = await post();
+  assert.equal(early.status, 409);
+  assert.match((await early.json()).error, /still finishing/);
+  assert.equal(fs.existsSync(path.join(runDir, 'audit.jsonl')), false, 'nothing is written into a log the run still owns');
+  busy = false;
+  const late = await post();
+  assert.equal(late.status, 409, 'with no request on file the decision is refused, and now recorded');
+  assert.equal(fs.existsSync(path.join(runDir, 'audit.jsonl')), true);
+  assert.deepEqual(approved, []);
+});

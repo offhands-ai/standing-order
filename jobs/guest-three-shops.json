@@ -1,0 +1,15 @@
+{
+  "id": "guest-pico2-three-shops",
+  "title": "Raspberry Pi Pico 2 across three shops",
+  "budget": 20,
+  "currency": "GBP",
+  "suppliers": [
+    { "id": "pi-hut", "name": "The Pi Hut", "origin": "https://thepihut.com",
+      "merchant_protocol": { "transport": "shop_cli", "country": "GB", "allow_checkout_entry": true } },
+    { "id": "pimoroni", "name": "Pimoroni", "origin": "https://shop.pimoroni.com",
+      "merchant_protocol": { "transport": "shop_cli", "country": "GB", "allow_checkout_entry": true } },
+    { "id": "sb-components", "name": "SB Components", "origin": "https://shop.sb-components.co.uk",
+      "merchant_protocol": { "transport": "shop_cli", "country": "GB", "allow_checkout_entry": true, "title": "Raspberry Pi Pico 2 - RP2350 Microcontroller Board" } }
+  ],
+  "items": [ { "id": "pico2", "want": "Raspberry Pi Pico 2", "unit": "each", "quantity": 2, "max_unit_price": 9 } ]
+}

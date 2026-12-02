@@ -180,7 +180,7 @@ export class RulesModel {
     if (!st.searched) return this.search(st, page, (item.search || [item.want])[0]);
     const found = listings(page);
     for (const l of found) {
-      const key = norm(`${l.title}|${l.pack}`);
+      const key = norm(`${l.title}|${l.pack}|${l.priceText}|${l.inStock}`);
       if (st.recorded.has(key) || mismatch(item, l)) continue;
       st.recorded.add(key);
       return call('record_offer', {
@@ -199,12 +199,15 @@ export class RulesModel {
         st.visited.add(link.name);
         return call('click', { ref: link.ref });
       }
-      const next = page.controls.find((c) => c.role === 'link' && /^next/i.test(c.name));
-      if (next) return call('click', { ref: next.ref });
     } else if (st.results && page.url !== st.results && !st.returned?.has(page.url)) {
       // Back to the results to look at the remaining links.
       (st.returned ||= new Set()).add(page.url);
       return call('goto', { url: st.results });
+    }
+    const next = page.controls.find((c) => c.role === 'link' && /^next page$/i.test(c.name));
+    if (next && !st.visited.has(page.url)) {
+      st.visited.add(page.url);
+      return call('click', { ref: next.ref });
     }
     return call('done', { summary: st.recorded.size ? `recorded ${st.recorded.size} listing(s)` : 'this shop does not list the item' });
   }
@@ -230,7 +233,13 @@ export class RulesModel {
       return call('done', { summary: `cart holds ${want} × ${line.title} (${line.pack})` });
     }
     const found = listings(page);
-    const rec = found.find((l) => norm(l.title) === norm(line.title) && norm(l.pack) === norm(line.pack)) || found.find((l) => norm(l.title) === norm(line.title) && norm(l.packText).includes(norm(line.pack)));
+    const sameOffer = (l) => norm(l.title) === norm(line.title) && l.priceText === line.price_text;
+    const rec = found.find((l) => sameOffer(l) && norm(l.pack) === norm(line.pack)) ||
+      found.find((l) => sameOffer(l) && norm(l.packText).includes(norm(line.pack)));
+    if (!rec && line.url && page.url !== line.url && !st.visited.has(line.url)) {
+      st.visited.add(line.url);
+      return call('goto', { url: line.url });
+    }
     if (!rec) {
       if (!st.searched) return this.search(st, page, line.query);
       const link = page.controls.find((c) => c.role === 'link' && norm(c.name) === norm(line.title) && !st.visited.has(c.name));

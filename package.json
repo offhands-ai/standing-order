@@ -13,7 +13,8 @@
     "start": "node src/cli.js run",
     "watch": "node src/cli.js watch",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
-    "traps": "node tests/trap-pack/run.js"
+    "traps": "node tests/trap-pack/run.js",
+    "field": "node tests/field-pack/run.js"
   },
   "dependencies": {
     "playwright": "1.65.1"

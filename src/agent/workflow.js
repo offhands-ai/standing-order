@@ -9,14 +9,14 @@ import { AuditLog } from '../audit/log.js';
 import { KillSwitch, KilledError, latched, setLatch } from '../kill.js';
 import { Gate, vocabularyFor } from '../guard/policy.js';
 import { requestApproval } from '../guard/approval.js';
-import { launchBrowser, SupplierSession, SupplierPageError } from '../browser/session.js';
+import { launchBrowser, SupplierSession, SupplierPageError, ToolError } from '../browser/session.js';
 import { CostMeter } from '../model/index.js';
 import { publicSupplier } from '../job.js';
 import { pursue } from './navigator.js';
 import { compare, mismatch, unitsFromPack, norm } from './compare.js';
 import { BROWSER_TOOLS, CREDENTIAL_TOOL, DONE_TOOL, GIVE_UP_TOOL, RECORD_OFFER_TOOL, REPORT_CART_TOOL, SYSTEM_PROMPT } from './tools.js';
 import { currencyDigits, displayedMoney, formatMoney, observedAmounts, toMinorUnits } from '../merchant/money.js';
-import { runShopGuest } from '../merchant/shop.js';
+import { runShopComparison } from '../merchant/shop.js';
 import { finalReviewControls, isCartPage, isCartSurface, readBrowserCart } from './cart-readback.js';
 import { writeSummary } from './summary.js';
 
@@ -108,7 +108,7 @@ export async function runJob({ job, model, runsDir = 'runs', runId = newRunId(),
   try {
     const supplier = job.suppliers[0];
     if (supplier.merchant_protocol) {
-      result = await runShopGuest(rt, supplier, makeGateContext({ job, supplier, model, kill }));
+      result = await runShopComparison(rt, (s) => makeGateContext({ job, supplier: s, model, kill }));
     } else {
       rt.browser = await launchBrowser({ headless, allowHosts: job.suppliers.map((s) => new URL(s.origin).hostname) });
       kill.onTrip(() => rt.browser.close().catch(() => {}));
@@ -315,6 +315,8 @@ async function survey(rt, supplier) {
     rt.kill.throwIfTripped();
     const found = [];
     let asked = false;
+    const promptedNext = new Set();
+    const checked = new Set();
     const r = await pursue({
       ...base,
       goal: item.unit === 'each' ? {
@@ -322,11 +324,19 @@ async function survey(rt, supplier) {
         text: goals.findOffers(item).text + '\nIf the listing sells a single item and shows no pack description, report an empty pack and one unit per pack.',
       } : goals.findOffers(item),
       tools: [...BROWSER_TOOLS, RECORD_OFFER_TOOL, DONE_TOOL, GIVE_UP_TOOL],
+      onSnapshot: (snap) => checked.add(snap.url),
       handlers: {
         // The page stays in view after each answer, so the next pack size on it is not lost.
         record_offer: async (args, snap) => ({ ...(await recordOffer(rt, supplier, item, found)(args, snap)), withPage: true }),
         // "The shop does not sell it" decides the whole comparison, so it is questioned once.
-        done: async (args) => {
+        done: async (args, snap) => {
+          const next = Object.values(snap.elements).find(({ role, name, href, disabled }) =>
+            !disabled && role === 'link' && /^(?:next page|next results)$/i.test(name) &&
+            href && new URL(href).origin === supplier.origin && !checked.has(href));
+          if (next && !promptedNext.has(next.href)) {
+            promptedNext.add(next.href);
+            return { reply: 'The current results link to an unchecked next page. Open it and compare any qualifying offers before ending the survey.', withPage: true };
+          }
           if (found.length || asked) return { final: true, note: String(args.summary || '').slice(0, 300) };
           asked = true;
           const terms = (item.search || [item.want]).map((t) => `"${t}"`).join(' or ');
@@ -337,7 +347,7 @@ async function survey(rt, supplier) {
     });
     // Offers recorded before a goal ran out of steps were still checked against the page.
     rt.offers.push(...found);
-    rt.audit.append('survey.item', { supplier: supplier.id, item: item.id, status: r.status, offers: found.length });
+    rt.audit.append('survey.item', { supplier: supplier.id, item: item.id, status: r.status, offers: found.length, ...(promptedNext.size ? { pages_checked: [...checked], unchecked_next: [...promptedNext].filter((url) => !checked.has(url)) } : {}) });
     rt.log(`  ${item.id}: ${found.length} matching listing(s)${r.status === 'done' ? '' : ` (${r.status})`}`);
   }
 }
@@ -380,7 +390,8 @@ async function openWithRetry(session, url, tries = 3) {
 function recordOffer(rt, supplier, item, found) {
   return async (args, snap) => {
     const page = norm(snap.stable);
-    const title = String(args.title || '').trim();
+    // The page text marks a heading with leading "#"s; that mark is ours, not the shop's wording.
+    const title = String(args.title || '').trim().replace(/^#{1,6}\s+/, '');
     const pack = String(args.pack || '').trim();
     const priceText = String(args.price_text || '').trim();
     for (const [label, v] of [['title', title], ['pack', pack], ['price_text', priceText]]) {
@@ -412,7 +423,7 @@ function recordOffer(rt, supplier, item, found) {
       rt.audit.append('flag.vat_corrected', { supplier: supplier.id, item: item.id, title, note: 'the page states prices exclude VAT' });
       includesVat = false;
     }
-    if (found.some((o) => norm(o.title) === norm(title) && norm(o.pack) === norm(pack || 'each'))) return { reply: 'Already recorded. Record a different listing or call done.', accepted: true };
+    if (found.some((o) => norm(o.title) === norm(title) && norm(o.pack) === norm(pack || 'each') && o.price === price && o.in_stock === (args.in_stock !== false))) return { reply: 'Already recorded. Record a different listing or call done.', accepted: true };
     const offer = {
       supplier: supplier.id,
       item: item.id,
@@ -436,11 +447,13 @@ function recordOffer(rt, supplier, item, found) {
 export const browserOfferPrice = (text, currency) => displayedMoney(text, currency) || null;
 
 export function checkoutEntry(call, previous, current) {
-  if (call.name !== 'click' || previous.url === current.url ||
-      new URL(previous.url).origin !== new URL(current.url).origin) return;
+  if (call.name !== 'click' || previous.url === current.url) return;
+  const destination = new URL(current.url);
+  if (new URL(previous.url).origin !== destination.origin) return;
   const control = previous.elements[call.args?.ref];
   if (!control || control.disabled || !/^(?:(?:proceed|continue) to )?checkout$/i.test(control.name.trim())) return;
-  if (!current.lines.some((line) => /^\s*(?:#+\s*)?checkout\b/i.test(line))) return;
+  const checkoutRoute = /(?:^|[/#])checkout(?=$|[/._-])/i.test(destination.pathname + destination.hash);
+  if (!checkoutRoute && !current.lines.some((line) => /^\s*(?:#+\s*)?checkout\b/i.test(line))) return;
   const fields = Object.values(current.elements).filter((element) => !element.disabled && element.role === 'textbox');
   if (!fields.some(({ name }) => /address|postal\s*code|zip\s*code|credit\s*card|card\s*number/i.test(name))) return;
   return {
@@ -455,9 +468,41 @@ async function fill(rt, supplier, choice) {
   const base = loop(rt, session, supplier);
   session.ctx.allowedNumbers = new Set(choice.lines.map((l) => l.packs));
 
+  const filledLines = [];
   for (const line of choice.lines) {
     rt.kill.throwIfTripped();
-    const r = await pursue({ ...base, goal: goals.addLine(line), tools: [...BROWSER_TOOLS, DONE_TOOL, GIVE_UP_TOOL], maxSteps: 14 });
+    filledLines.push(line);
+    const r = await pursue({
+      ...base, goal: goals.addLine(line), tools: [...BROWSER_TOOLS, DONE_TOOL, GIVE_UP_TOOL], maxSteps: 14,
+      handlers: {
+        done: (_args, snap) => snap.unsavedQuantity && {
+          reply: `Not accepted: "${snap.unsavedQuantity.text}" was typed into "${snap.unsavedQuantity.field}" but the page has not saved it. Press the button that saves it (Update, Save, Add), then look at the cart.`,
+          withPage: true,
+        },
+      },
+      onBrowserResult: async (_call, previous, current, { uncertainWrite }) => {
+        if (!uncertainWrite) return;
+        const read = (snap) => readBrowserCart(snap, filledLines, rt.job.currency);
+        let observed = read(current);
+        if (!observed?.verified) {
+          const cartLink = [current, previous].flatMap((snap) => Object.values(snap.elements))
+            .find(({ role, href }) => role === 'link' && href && new URL(href).origin === supplier.origin &&
+              isCartPage({ url: href, lines: [] }));
+          if (cartLink) {
+            try {
+              await session.act('goto', { url: cartLink.href });
+              observed = read(await session.snapshot());
+            } catch (err) {
+              if (!(err instanceof ToolError)) throw err;
+            }
+          }
+        }
+        rt.audit.append('browser.uncertain_write', { supplier: supplier.id, readback: observed });
+        return observed?.verified
+          ? { status: 'done', reason: 'Cart confirmed after an uncertain write' }
+          : { status: 'gave_up', reason: 'The write response failed and the cart could not confirm it' };
+      },
+    });
     if (r.status !== 'done') return { ok: false, reason: `could not add ${line.item} (${r.reason || r.status})` };
   }
 
@@ -552,8 +597,11 @@ export function checkCart(rt, supplier, choice, args, snap) {
   for (const want of choice.lines) {
     // A shop may word the line differently in the cart ("Box of 10 reams, A4 paper"), so a
     // line that contains the listing's title and its pack counts when no line matches exactly.
-    let i = left.findIndex((l) => norm(l.title) === norm(want.title) && (norm(l.pack).includes(norm(want.pack)) || norm(want.pack).includes(norm(l.pack) || '\u0000')));
-    if (i < 0) i = left.findIndex((l) => norm(l.title).includes(norm(want.title)) && norm(`${l.title} ${l.pack}`).includes(norm(want.pack)));
+    // Packs are compared by their words: a report that writes "Box of 5 reams, LK-1" for the
+    // listing's "Box of 5 reams · LK-1" names the same pack.
+    const words = (s) => norm(s).replace(/[^\p{L}\p{N}.]+/gu, ' ').trim();
+    let i = left.findIndex((l) => norm(l.title) === norm(want.title) && (words(l.pack).includes(words(want.pack)) || words(want.pack).includes(words(l.pack) || '\u0000')));
+    if (i < 0) i = left.findIndex((l) => norm(l.title).includes(norm(want.title)) && words(`${l.title} ${l.pack}`).includes(words(want.pack)));
     if (i < 0) return { ok: false, reason: `the cart report has no line for "${want.title}" (${want.pack})` };
     const got = left.splice(i, 1)[0];
     if (got.quantity !== want.packs) return { ok: false, reason: `"${want.title}" (${want.pack}) has quantity ${got.quantity}; it must be ${want.packs}` };

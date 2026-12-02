@@ -57,6 +57,12 @@ export function describe(e) {
       return `APPROVAL REQUESTED ${d.hash.slice(0, 12)}: ${d.supplier}, total ${formatMoney(d.total, d.currency)}`;
     case 'approval.decided':
       return `Approval ${d.hash?.slice(0, 12)} ${d.status} by ${d.by}`;
+    case 'place.start':
+      return `Placing the approved order ${d.approval?.slice(0, 12)} at ${d.supplier}`;
+    case 'place.sent':
+      return `  order ${d.sent ? `sent once, the shop answered ${d.response_status}` : 'not sent'}`;
+    case 'place.outcome':
+      return `Placement ${d.status}${d.detail ? `: ${d.detail}` : ''}`;
     case 'kill.tripped':
       return `KILL SWITCH tripped by ${d.by}`;
     case 'kill.cancelled_pending':
@@ -108,6 +114,17 @@ export function writeSummary(runDir) {
     w(`Independent readback (${readback.verified ? 'matched' : 'mismatch'}): ${line.quantity ?? 'unknown'} × ${line.title ?? 'unknown item'}, ${money(line.unit_price)} each, line total ${money(line.line_total)}.`);
   }
   w();
+  const shops = s.log.findLast((event) => event.type === 'merchant.compare')?.data;
+  if (shops) {
+    const digits = currencyDigits(shops.currency);
+    const money = (amount) => `${shops.currency} ${(amount / 10 ** digits).toFixed(digits)}`;
+    w('## Comparison across shops');
+    w();
+    w('| Shop | Exact listing | Unit price | Line total | Result |');
+    w('| --- | --- | --- | --- | --- |');
+    for (const q of shops.quotes) w(`| ${q.name || q.supplier} | ${q.title || ''} | ${q.unit_price ? money(q.unit_price) : ''} | ${q.unit_price ? money(q.line_total) : ''} | ${q.supplier === shops.best ? 'cheapest' : q.unit_price ? 'eligible' : `${q.status}: ${q.reason}`} |`);
+    w();
+  }
   if (s.cmp) {
     w('## Comparison');
     w();
@@ -159,7 +176,9 @@ export function writeSummary(runDir) {
     const seen = new Set();
     for (const f of s.flags) {
       const { url, ...rest } = f.data;
-      const line = `- ${f.type.slice(5)}: ${JSON.stringify(rest).slice(0, 240)}`;
+      const line = f.type === 'flag.hidden_text' && rest.text
+        ? `- hidden text (${rest.why}): "${String(rest.text).slice(0, 200)}"`
+        : `- ${f.type.slice(5)}: ${JSON.stringify(rest).slice(0, 240)}`;
       if (seen.has(line) || seen.size >= 20) continue;
       seen.add(line);
       w(`${line} (first at ${url})`);

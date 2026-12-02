@@ -1,6 +1,6 @@
-// The monitor: a page on localhost that shows the run as it happens (current step,
-// tool calls, gate decisions, cost, the browser's view) and carries the three
-// buttons a person needs: Kill, Approve, Reject.
+// The monitor: a page on localhost that shows the run as it happens (each goal, and
+// inside it every step, gate decision and result; cost; the browser's view; the
+// written report) and carries the three buttons a person needs: Kill, Approve, Reject.
 //
 // It reads the same files the agent writes, so it shows any run, live or finished.
 
@@ -14,7 +14,9 @@ import { readApproval } from '../guard/approval.js';
 import { latched, setLatch, clearLatch } from '../kill.js';
 import { latestRun, decide } from '../agent/place.js';
 
-const PAGE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'page.html');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PAGE = path.join(HERE, 'page.html');
+const FONTS = { 'sans-400': 'ibm-plex-sans-400.woff2', 'sans-500': 'ibm-plex-sans-500.woff2', 'sans-600': 'ibm-plex-sans-600.woff2', 'mono-400': 'ibm-plex-mono-400.woff2' };
 const safeId = (id) => (/^[\w.-]+$/.test(id || '') ? id : null);
 
 const cls = (type) => {
@@ -67,7 +69,21 @@ export function startMonitor({ runsDir, port = 4180, onApproved, onTrigger, isBu
         latched: latched(runsDir),
         runs: fs.existsSync(runsDir) ? fs.readdirSync(runsDir).filter((d) => fs.existsSync(path.join(runsDir, d, 'run.json'))).sort().reverse().slice(0, 20) : [],
         canTrigger: !!onTrigger,
+        busy: isBusy(),
       });
+    }
+    if (req.method === 'GET' && p === '/font') {
+      const name = FONTS[url.searchParams.get('name')];
+      if (!name) return json(res, 404, { error: 'no font' });
+      res.writeHead(200, { 'content-type': 'font/woff2', 'cache-control': 'max-age=86400' });
+      return res.end(fs.readFileSync(path.join(HERE, 'fonts', name)));
+    }
+    if (req.method === 'GET' && p === '/summary') {
+      const id = safeId(url.searchParams.get('run'));
+      const file = id && path.join(runsDir, id, 'summary.md');
+      if (!file || !fs.existsSync(file)) return json(res, 404, { error: 'no summary' });
+      res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(fs.readFileSync(file));
     }
     if (req.method === 'GET' && p === '/shot') {
       const id = safeId(url.searchParams.get('run'));
@@ -102,7 +118,7 @@ export function startMonitor({ runsDir, port = 4180, onApproved, onTrigger, isBu
         for (const line of lines) {
           if (!line) continue;
           const e = JSON.parse(line);
-          res.write(`data: ${JSON.stringify({ seq: e.seq, ts: e.ts, type: e.type, cls: cls(e.type), line: describe(e), hash: e.hash.slice(0, 10) })}\n\n`);
+          res.write(`data: ${JSON.stringify({ seq: e.seq, ts: e.ts, type: e.type, cls: cls(e.type), line: describe(e), d: e.data, hash: e.hash.slice(0, 10) })}\n\n`);
         }
       };
       pump();
@@ -140,6 +156,8 @@ export function startMonitor({ runsDir, port = 4180, onApproved, onTrigger, isBu
         const id = safeId(body.run);
         if (!id) return json(res, 400, { error: 'run?' });
         const approve = p === '/api/approve';
+        // The run that asked is still closing its browsers and has its last log entry to write.
+        if (isBusy()) return json(res, 409, { error: 'The run is still finishing. Decide again in a moment.' });
         const out = decide(path.join(runsDir, id), { hash: String(body.hash || ''), approve, by: 'a person at the monitor' });
         if (out.ok && approve && onApproved) onApproved(id);
         return json(res, out.ok ? 200 : 409, out.ok ? { ok: true, status: out.record.status } : out);
